@@ -6,6 +6,7 @@ namespace Componenta\Stdlib;
 
 use Componenta\Stdlib\Exception\FileExceptionInterface;
 use Componenta\Stdlib\Exception\FileLineSizeLimitException;
+use Componenta\Stdlib\Exception\FileLockException;
 use Componenta\Stdlib\Exception\FileReadException;
 use Componenta\Stdlib\Exception\FileSizeLimitException;
 use Componenta\Stdlib\Exception\FileUnavailableException;
@@ -27,9 +28,12 @@ final class FileReader
      * @throws FileExceptionInterface
      * @throws \InvalidArgumentException If the limit is negative.
      */
-    public static function read(string $path, ?int $maxBytes = null): string
-    {
-        return self::collect(self::readChunks($path, maxBytes: $maxBytes));
+    public static function read(
+        string $path,
+        ?int $maxBytes = null,
+        FileReadLock $lock = FileReadLock::None,
+    ): string {
+        return self::collect(self::readChunks($path, maxBytes: $maxBytes, lock: $lock));
     }
 
     /**
@@ -38,9 +42,12 @@ final class FileReader
      * @throws FileExceptionInterface
      * @throws \InvalidArgumentException If the limit is negative.
      */
-    public static function readPrefix(string $path, int $maxBytes): string
-    {
-        return self::readRange($path, 0, $maxBytes);
+    public static function readPrefix(
+        string $path,
+        int $maxBytes,
+        FileReadLock $lock = FileReadLock::None,
+    ): string {
+        return self::readRange($path, 0, $maxBytes, $lock);
     }
 
     /**
@@ -50,13 +57,18 @@ final class FileReader
      * @throws FileExceptionInterface
      * @throws \InvalidArgumentException If the offset or length is negative.
      */
-    public static function readRange(string $path, int $offset, int $length): string
-    {
+    public static function readRange(
+        string $path,
+        int $offset,
+        int $length,
+        FileReadLock $lock = FileReadLock::None,
+    ): string {
         self::requireNonnegative($offset);
         self::requireNonnegative($length);
 
         return self::collect(self::withFile(
             $path,
+            $lock,
             static function ($handle, int $size) use ($offset, $length): \Generator {
                 if ($length === 0 || ($offset > 0 && $offset >= $size)) {
                     return;
@@ -76,12 +88,16 @@ final class FileReader
      * @throws FileExceptionInterface
      * @throws \InvalidArgumentException If the length is negative.
      */
-    public static function readTail(string $path, int $length): string
-    {
+    public static function readTail(
+        string $path,
+        int $length,
+        FileReadLock $lock = FileReadLock::None,
+    ): string {
         self::requireNonnegative($length);
 
         return self::collect(self::withFile(
             $path,
+            $lock,
             static function ($handle, int $size) use ($length): \Generator {
                 $length = min($size, $length);
                 if ($length === 0) {
@@ -98,7 +114,7 @@ final class FileReader
     /**
      * Lazily read the complete file in nonempty chunks. All except the last
      * have exactly chunkSize bytes. A total byte limit is enforced throughout.
-     * The one-shot generator owns its handle until exhaustion or destruction.
+     * The one-shot generator owns its handle and any lock until exhaustion or destruction.
      *
      * @return \Generator<int, string, mixed, void>
      * @throws \InvalidArgumentException If the chunk size is not positive or the limit is negative.
@@ -108,6 +124,7 @@ final class FileReader
         string $path,
         int $chunkSize = self::READ_CHUNK_BYTES,
         ?int $maxBytes = null,
+        FileReadLock $lock = FileReadLock::None,
     ): \Generator {
         if ($chunkSize < 1) {
             throw new \InvalidArgumentException('The chunk size must be positive.');
@@ -116,6 +133,7 @@ final class FileReader
 
         return self::withFile(
             $path,
+            $lock,
             static function ($handle, int $size) use ($chunkSize, $maxBytes): \Generator {
                 self::checkSize($size, $maxBytes);
                 return self::blocks($handle, $maxBytes, $chunkSize, complete: true);
@@ -136,12 +154,14 @@ final class FileReader
         string $path,
         ?int $maxBytes = null,
         ?int $maxLineBytes = null,
+        FileReadLock $lock = FileReadLock::None,
     ): \Generator {
         self::requireNonnegative($maxBytes);
         self::requireNonnegative($maxLineBytes);
 
         return self::withFile(
             $path,
+            $lock,
             static function ($handle, int $size) use ($maxBytes, $maxLineBytes): \Generator {
                 self::checkSize($size, $maxBytes);
                 return self::lines($handle, $maxBytes, $maxLineBytes);
@@ -213,7 +233,7 @@ final class FileReader
      * @return \Generator<int, string, mixed, void>
      * @throws FileExceptionInterface
      */
-    private static function withFile(string $path, \Closure $consume): \Generator
+    private static function withFile(string $path, FileReadLock $lock, \Closure $consume): \Generator
     {
         if ($path === '' || str_contains($path, "\0") || str_contains($path, '://')
             || strncasecmp($path, 'data:', 5) === 0) {
@@ -232,17 +252,13 @@ final class FileReader
                     throw new FileReadException('Unable to open file.');
                 }
 
-                $stat = fstat($handle);
-                if ($stat === false) {
-                    throw new FileReadException('Unable to inspect opened file.');
+                $size = self::inspect($handle, $device, $inode);
+                if ($lock !== FileReadLock::None) {
+                    self::acquireLock($handle, $lock);
+                    // A cooperating writer may have changed the file while we
+                    // waited. Reinspect the locked handle, never the path.
+                    $size = self::inspect($handle, $device, $inode);
                 }
-                if (($stat['mode'] & 0170000) !== 0100000) {
-                    throw new InvalidFileException('Source is not a regular file.');
-                }
-                if ($stat['dev'] !== $device || $stat['ino'] !== $inode) {
-                    throw new FileReadException('File changed during opening.');
-                }
-                $size = max(0, $stat['size']);
             } catch (\ErrorException|\ValueError $error) {
                 throw new FileReadException('Unable to open or inspect file.', previous: $error);
             } finally {
@@ -257,6 +273,59 @@ final class FileReader
             if (is_resource($handle)) {
                 self::close($handle, $failure);
             }
+        }
+    }
+
+    /**
+     * Called inside the native warning scope of withFile().
+     *
+     * @param resource $handle
+     * @return non-negative-int
+     * @throws FileExceptionInterface
+     */
+    private static function inspect($handle, int $device, int $inode): int
+    {
+        $stat = fstat($handle);
+        if ($stat === false) {
+            throw new FileReadException('Unable to inspect opened file.');
+        }
+        if (($stat['mode'] & 0170000) !== 0100000) {
+            throw new InvalidFileException('Source is not a regular file.');
+        }
+        if ($stat['dev'] !== $device || $stat['ino'] !== $inode) {
+            throw new FileReadException('File changed during opening.');
+        }
+
+        return max(0, $stat['size']);
+    }
+
+    /**
+     * Called inside the native warning scope of withFile().
+     * Closing the owned descriptor releases its lock.
+     *
+     * @param resource $handle
+     * @throws FileLockException
+     */
+    private static function acquireLock($handle, FileReadLock $lock): void
+    {
+        $operation = match ($lock) {
+            FileReadLock::None => 0,
+            FileReadLock::Shared => LOCK_SH,
+            FileReadLock::SharedNonBlocking => LOCK_SH | LOCK_NB,
+        };
+        if ($operation === 0) {
+            return;
+        }
+        $wouldBlock = 0;
+        try {
+            $acquired = flock($handle, $operation, $wouldBlock);
+        } catch (\ErrorException|\ValueError $error) {
+            throw new FileLockException(previous: $error);
+        }
+        if (!$acquired) {
+            throw new FileLockException(
+                wouldBlock: $lock === FileReadLock::SharedNonBlocking && $wouldBlock === 1,
+            );
         }
     }
 
