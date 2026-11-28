@@ -210,11 +210,16 @@ final class FileReader
             throw new InvalidFileException('Expected a local file path.');
         }
 
-        foreach (['fopen', 'fstat', 'stat', 'realpath', 'clearstatcache', 'fclose',
-            'set_error_handler', 'restore_error_handler'] as $function) {
-            if (!function_exists($function)) {
-                throw new FileReadException('Required native file function is unavailable: ' . $function);
+        // Native PHP function availability is fixed for the process.
+        static $capabilitiesChecked = false;
+        if (!$capabilitiesChecked) {
+            foreach (['fopen', 'fstat', 'stat', 'realpath', 'clearstatcache', 'fclose',
+                'set_error_handler', 'restore_error_handler'] as $function) {
+                if (!function_exists($function)) {
+                    throw new FileReadException('Required native file function is unavailable: ' . $function);
+                }
             }
+            $capabilitiesChecked = true;
         }
 
         $handle = null;
