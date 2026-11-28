@@ -117,7 +117,7 @@ final class FileReader
             $path,
             static function ($handle, int $size) use ($chunkSize, $maxBytes): \Generator {
                 self::checkSize($size, $maxBytes);
-                yield from self::blocks($handle, $maxBytes, $chunkSize, complete: true);
+                return self::blocks($handle, $maxBytes, $chunkSize, complete: true);
             },
         );
     }
@@ -143,30 +143,40 @@ final class FileReader
             $path,
             static function ($handle, int $size) use ($maxBytes, $maxLineBytes): \Generator {
                 self::checkSize($size, $maxBytes);
-                $line = '';
-                foreach (self::blocks($handle, $maxBytes, self::READ_CHUNK_BYTES, complete: true) as $block) {
-                    $offset = 0;
-                    $blockLength = strlen($block);
-                    while ($offset < $blockLength) {
-                        $newline = strpos($block, "\n", $offset);
-                        $end = $newline === false ? $blockLength : $newline + 1;
-                        $length = $end - $offset;
-                        if ($maxLineBytes !== null && strlen($line) > $maxLineBytes - $length) {
-                            throw new FileLineSizeLimitException($maxLineBytes);
-                        }
-                        $line .= substr($block, $offset, $length);
-                        $offset = $end;
-                        if ($newline !== false) {
-                            yield $line;
-                            $line = '';
-                        }
-                    }
-                }
-                if ($line !== '') {
-                    yield $line;
-                }
+                return self::lines($handle, $maxBytes, $maxLineBytes);
             },
         );
+    }
+
+    /**
+     * @param resource $handle
+     * @return \Generator<int, string, mixed, void>
+     * @throws FileExceptionInterface
+     */
+    private static function lines($handle, ?int $maxBytes, ?int $maxLineBytes): \Generator
+    {
+        $line = '';
+        foreach (self::blocks($handle, $maxBytes, self::READ_CHUNK_BYTES, complete: true) as $block) {
+            $offset = 0;
+            $blockLength = strlen($block);
+            while ($offset < $blockLength) {
+                $newline = strpos($block, "\n", $offset);
+                $end = $newline === false ? $blockLength : $newline + 1;
+                $length = $end - $offset;
+                if ($maxLineBytes !== null && strlen($line) > $maxLineBytes - $length) {
+                    throw new FileLineSizeLimitException($maxLineBytes);
+                }
+                $line .= substr($block, $offset, $length);
+                $offset = $end;
+                if ($newline !== false) {
+                    yield $line;
+                    $line = '';
+                }
+            }
+        }
+        if ($line !== '') {
+            yield $line;
+        }
     }
 
     /** @throws \InvalidArgumentException */
@@ -271,7 +281,7 @@ final class FileReader
                 }
                 break;
             }
-            if ($maxBytes !== null && $remaining !== null) {
+            if ($maxBytes !== null) {
                 if ($count > $remaining) {
                     throw new FileSizeLimitException($maxBytes);
                 }
