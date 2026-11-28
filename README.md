@@ -2,7 +2,7 @@
 
 [Русский](README.ru.md)
 
-Read local regular files with an explicit byte limit. Supports complete reads and bounded prefixes without depending on MIME detection, image processing, PSR-7 or a DI container.
+Read local regular files completely, by range, by prefix, by tail, or lazily as chunks and lines. Supports explicit byte limits without runtime package dependencies.
 
 ## Installation
 
@@ -17,26 +17,29 @@ Requires PHP 8.4 or later (within PHP 8.x). No runtime package dependencies.
 ```php
 use Componenta\Stdlib\FileReader;
 
-$content = FileReader::read($authorizedPath, maxBytes: 1024 * 1024);
+$content = FileReader::read($authorizedPath);
+$bounded = FileReader::read($authorizedPath, maxBytes: 1024 * 1024);
 $prefix = FileReader::readPrefix($authorizedPath, maxBytes: 8192);
+$range = FileReader::readRange($authorizedPath, offset: 128, length: 64);
+$tail = FileReader::readTail($authorizedPath, length: 4096);
 ```
 
-The application must authorize the path before reading. Only local regular files are supported; symlinks to regular files are allowed. The caller owns neither a new handle nor an obligation to close one: the reader opens and closes its own handle and never modifies the file.
+The application must authorize the path before reading. Only local regular files are supported; symlinks to regular files are allowed. The reader owns its file handle and never modifies the file. Synchronous methods close it before returning; lazy methods retain it only for the lifetime of their generator.
 
 ## [`FileReader`](src/FileReader.php)
 
-Stateless utility with two static operations.
+Stateless utility with six static operations.
 
 ### `read()`
 
-`read(string $path, int $maxBytes): string`
+`read(string $path, ?int $maxBytes = null): string`
 
-Reads the entire file from its beginning. Rejects a file that exceeds the byte limit, including growth during the read. Does not return a truncated successful result.
+Reads the entire file from its beginning. When a limit is supplied, rejects a file that exceeds it, including growth during the read. Does not return a truncated successful result.
 
 | Argument | Description |
 | --- | --- |
 | `$path` | Caller-authorized local regular file path. Absolute or relative. |
-| `$maxBytes` | Maximum permitted size in bytes; nonnegative. Zero permits only an empty file. |
+| `$maxBytes` | Maximum permitted size in bytes; nonnegative. `null` (default) means no explicit byte limit. Zero permits only an empty file. |
 
 **Returns:** Binary-safe file contents, or an empty string for an empty file.
 
@@ -57,6 +60,88 @@ Reads at most the requested number of bytes from the beginning. A longer file is
 
 **Exceptions:** `InvalidArgumentException` for a negative limit; `FileExceptionInterface` for acquisition or I/O failures. Exceeding the limit is not itself an error for a prefix.
 
+### `readRange()`
+
+`readRange(string $path, int $offset, int $length): string`
+
+Reads a binary range from the given byte offset, without loading the preceding bytes. A positive offset at or beyond the opened file's reported size returns an empty string.
+
+| Argument | Description |
+| --- | --- |
+| `$path` | Authorized local regular file path. |
+| `$offset` | Nonnegative zero-based byte position. |
+| `$length` | Maximum number of returned bytes; nonnegative. |
+
+**Returns:** At most `$length` bytes, possibly fewer at EOF. Zero length still validates and opens the file.
+
+**Exceptions:** `InvalidArgumentException` for a negative offset or length; `FileExceptionInterface` for acquisition, positioning or I/O failures.
+
+### `readTail()`
+
+`readTail(string $path, int $length): string`
+
+Reads the last requested bytes based on the opened file's reported size. If the file is shorter, reads its available contents. Concurrent changes may affect the result; pseudo-files reporting zero size yield an empty tail.
+
+| Argument | Description |
+| --- | --- |
+| `$path` | Authorized local regular file path. |
+| `$length` | Maximum number of returned bytes; nonnegative. |
+
+**Returns:** Bytes in their original order, at most `$length`. Zero length still validates and opens the file.
+
+**Exceptions:** `InvalidArgumentException` for a negative length; `FileExceptionInterface` for acquisition, positioning or I/O failures.
+
+### `readChunks()`
+
+`readChunks(string $path, int $chunkSize = 65536, ?int $maxBytes = null): Generator`
+
+Reads a file incrementally. Each yielded chunk is nonempty and has exactly `$chunkSize` bytes, except the final chunk if shorter. Empty files yield nothing.
+
+| Argument | Description |
+| --- | --- |
+| `$path` | Authorized local regular file path. |
+| `$chunkSize` | Positive number of bytes per yielded chunk; defaults to 64 KiB. |
+| `$maxBytes` | Optional nonnegative total file byte limit. `null` means unlimited. |
+
+**Returns:** A one-shot `Generator<int, string, mixed, void>` with consecutive zero-based keys.
+
+**Exceptions:** `InvalidArgumentException` for invalid numeric arguments at call time; `FileExceptionInterface` during iteration, including `FileSizeLimitException` for an oversized file.
+
+### `readLines()`
+
+`readLines(string $path, ?int $maxBytes = null, ?int $maxLineBytes = null): Generator`
+
+Reads LF-delimited lines as binary strings. LF and CRLF terminators are preserved; a lone CR is data. Empty lines are returned, a trailing LF does not create an additional empty line, and a final unterminated line is returned as-is. No character encoding conversion or BOM removal is performed.
+
+| Argument | Description |
+| --- | --- |
+| `$path` | Authorized local regular file path. |
+| `$maxBytes` | Optional nonnegative total file byte limit. `null` means unlimited. |
+| `$maxLineBytes` | Optional nonnegative limit for one line, including its terminator. `null` means unlimited. |
+
+**Returns:** A one-shot `Generator<int, string, mixed, void>` with consecutive zero-based keys. An empty file yields nothing.
+
+**Exceptions:** `InvalidArgumentException` for negative limits at call time; `FileExceptionInterface` during iteration, including `FileSizeLimitException` and `FileLineSizeLimitException`.
+
+### Lazy iteration and resource ownership
+
+```php
+use Componenta\Stdlib\FileReader;
+
+foreach (FileReader::readChunks($authorizedPath, chunkSize: 65536) as $chunk) {
+    // Process this chunk without accumulating the whole file.
+}
+
+foreach (FileReader::readLines($authorizedPath, maxLineBytes: 65536) as $line) {
+    // Process this line, including its original terminator.
+}
+```
+
+Numeric arguments are checked immediately; path validation and opening occur at first iteration. Relative paths are resolved at that time. Exhaustion or failure closes the handle. Breaking a loop while retaining its generator does not close the handle: release all references to that generator if it is no longer needed. Separate calls create independent generators. Temporary PHP error handlers are not active while iteration is suspended.
+
+An initial oversized file fails before any item is yielded. A later I/O or size-limit failure may occur after items have been delivered; earlier items are not rolled back. Consumers requiring all-or-nothing side effects must provide their own transaction or use a synchronous read. Memory for chunks depends on the chunk size, and memory for lines depends on the longest line; retaining yielded items defeats incremental processing.
+
+
 ## Exceptions
 
 All expected file failures implement [`FileExceptionInterface`](src/Exception/FileExceptionInterface.php), in `Componenta\Stdlib\Exception`.
@@ -65,10 +150,11 @@ All expected file failures implement [`FileExceptionInterface`](src/Exception/Fi
 | --- | --- |
 | `InvalidFileException` | Invalid path, unsupported wrapper or nonregular file. |
 | `FileUnavailableException` | Path cannot be resolved or accessed. |
-| `FileReadException` | Opening, inspecting, reading or closing the handle failed. |
+| `FileReadException` | Opening, inspecting, positioning, reading or closing the handle failed. |
 | `FileSizeLimitException` | A complete read would exceed the requested byte limit. |
+| `FileLineSizeLimitException` | A line exceeds the configured byte limit. |
 
-`FileSizeLimitException::$maxBytes` is the rejected limit in bytes. `FileReadException::$readFailure` is the earlier failure if closing also failed; `getPrevious()` retains the closing cause or underlying native error when available. Unexpected programming errors are not converted into ordinary file failures when cleanup succeeds.
+`FileSizeLimitException::$maxBytes` and `FileLineSizeLimitException::$maxLineBytes` are the rejected limits in bytes. `FileReadException::$readFailure` is the earlier failure if closing also failed; `getPrevious()` retains the closing cause or underlying native error when available. Unexpected programming errors are not converted into ordinary file failures when cleanup succeeds.
 
 ```php
 use Componenta\Stdlib\Exception\FileExceptionInterface;
