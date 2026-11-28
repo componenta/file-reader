@@ -12,11 +12,13 @@ use Componenta\Stdlib\Exception\FileReadException;
 use Componenta\Stdlib\Exception\FileSizeLimitException;
 use Componenta\Stdlib\Exception\FileUnavailableException;
 use Componenta\Stdlib\Exception\InvalidFileException;
+use Componenta\Stdlib\Exception\ResourceStreamReadException;
+use Componenta\Stdlib\Exception\ResourceStreamReadSizeLimitException;
+use Componenta\Stdlib\Exception\ResourceStreamReadLineSizeLimitException;
 
 final class FileReader
 {
     private const int READ_CHUNK_BYTES = 65536;
-    private const int READ_AHEAD_THRESHOLD = 8192;
 
     private function __construct()
     {
@@ -74,10 +76,9 @@ final class FileReader
                 if ($length === 0 || ($offset > 0 && $offset >= $size)) {
                     return;
                 }
-                if ($offset > 0) {
-                    self::seek($handle, $offset);
-                }
-                yield from self::blocks($handle, $length, self::READ_CHUNK_BYTES, complete: false);
+                yield $offset > 0
+                    ? ResourceStreamReader::readRange($handle, $offset, $length, ResourceStreamReadMode::Consume)
+                    : ResourceStreamReader::readPrefix($handle, $length, ResourceStreamReadMode::Consume);
             },
         ));
     }
@@ -104,10 +105,9 @@ final class FileReader
                 if ($length === 0) {
                     return;
                 }
-                if ($size > $length) {
-                    self::seek($handle, $size - $length);
-                }
-                yield from self::blocks($handle, $length, self::READ_CHUNK_BYTES, complete: false);
+                yield $size > $length
+                    ? ResourceStreamReader::readRange($handle, $size - $length, $length, ResourceStreamReadMode::Consume)
+                    : ResourceStreamReader::readPrefix($handle, $length, ResourceStreamReadMode::Consume);
             },
         ));
     }
@@ -137,7 +137,7 @@ final class FileReader
             $lock,
             static function ($handle, int $size) use ($chunkSize, $maxBytes): \Generator {
                 self::checkSize($size, $maxBytes);
-                return self::blocks($handle, $maxBytes, $chunkSize, complete: true);
+                return ResourceStreamReader::readChunks($handle, $chunkSize, $maxBytes, ResourceStreamReadMode::Consume, readAhead: true);
             },
         );
     }
@@ -165,40 +165,9 @@ final class FileReader
             $lock,
             static function ($handle, int $size) use ($maxBytes, $maxLineBytes): \Generator {
                 self::checkSize($size, $maxBytes);
-                return self::lines($handle, $maxBytes, $maxLineBytes);
+                return ResourceStreamReader::readLines($handle, $maxBytes, $maxLineBytes, ResourceStreamReadMode::Consume);
             },
         );
-    }
-
-    /**
-     * @param resource $handle
-     * @return \Generator<int, string, mixed, void>
-     * @throws FileExceptionInterface
-     */
-    private static function lines($handle, ?int $maxBytes, ?int $maxLineBytes): \Generator
-    {
-        $line = '';
-        foreach (self::blocks($handle, $maxBytes, self::READ_CHUNK_BYTES, complete: true) as $block) {
-            $offset = 0;
-            $blockLength = strlen($block);
-            while ($offset < $blockLength) {
-                $newline = strpos($block, "\n", $offset);
-                $end = $newline === false ? $blockLength : $newline + 1;
-                $length = $end - $offset;
-                if ($maxLineBytes !== null && strlen($line) > $maxLineBytes - $length) {
-                    throw new FileLineSizeLimitException($maxLineBytes);
-                }
-                $line .= substr($block, $offset, $length);
-                $offset = $end;
-                if ($newline !== false) {
-                    yield $line;
-                    $line = '';
-                }
-            }
-        }
-        if ($line !== '') {
-            yield $line;
-        }
     }
 
     /** @throws \InvalidArgumentException */
@@ -241,6 +210,13 @@ final class FileReader
             throw new InvalidFileException('Expected a local file path.');
         }
 
+        foreach (['fopen', 'fstat', 'stat', 'realpath', 'clearstatcache', 'fclose',
+            'set_error_handler', 'restore_error_handler'] as $function) {
+            if (!function_exists($function)) {
+                throw new FileReadException('Required native file function is unavailable: ' . $function);
+            }
+        }
+
         $handle = null;
         $failure = null;
         try {
@@ -266,7 +242,16 @@ final class FileReader
                 restore_error_handler();
             }
 
-            yield from $consume($handle, $size);
+            try {
+                yield from $consume($handle, $size);
+            } catch (ResourceStreamReadSizeLimitException $error) {
+                throw new FileSizeLimitException($error->maxBytes);
+            } catch (ResourceStreamReadLineSizeLimitException $error) {
+                throw new FileLineSizeLimitException($error->maxLineBytes);
+            } catch (ResourceStreamReadException $error) {
+                // Preserve the native cause exposed by the existing FileReader contract.
+                throw new FileReadException($error->getMessage(), previous: $error->getPrevious() ?? $error);
+            }
         } catch (\Throwable $error) {
             $failure = $error;
             throw $error;
@@ -332,117 +317,6 @@ final class FileReader
             throw new FileLockException(
                 wouldBlock: $lock === FileReadLock::SharedNonBlocking && $wouldBlock === 1,
             );
-        }
-    }
-
-    /**
-     * @param resource $handle
-     * @return \Generator<int, string, mixed, void>
-     * @throws FileReadException
-     * @throws FileSizeLimitException
-     */
-    private static function blocks($handle, ?int $maxBytes, int $chunkSize, bool $complete): \Generator
-    {
-        $remaining = $maxBytes;
-        $chunk = '';
-        $readAhead = $chunkSize <= self::READ_AHEAD_THRESHOLD;
-
-        while ($complete || $remaining === null || $remaining > 0) {
-            $wanted = $readAhead
-                ? self::READ_CHUNK_BYTES
-                : min(self::READ_CHUNK_BYTES, $chunkSize - strlen($chunk));
-            // Probe only one byte at a complete-read limit, without integer overflow.
-            $length = $remaining === null ? $wanted : ($remaining <= 0 ? 1 : min($wanted, $remaining));
-            $bytes = self::readNative($handle, max(1, $length));
-            if ($bytes === null) {
-                break;
-            }
-            $count = strlen($bytes);
-            if ($maxBytes !== null) {
-                if ($count > $remaining) {
-                    throw new FileSizeLimitException($maxBytes);
-                }
-                $remaining -= $count;
-            }
-
-            // The ordinary large-chunk path does not copy or split native blocks.
-            $needed = $chunkSize - strlen($chunk);
-            if ($count <= $needed) {
-                $chunk .= $bytes;
-                if ($count === $needed) {
-                    yield $chunk;
-                    $chunk = '';
-                }
-                continue;
-            }
-
-            // Small logical chunks share a bounded native read buffer. Carry a
-            // partial chunk across short reads; never yield an empty chunk.
-            $offset = 0;
-            if ($chunk !== '') {
-                $chunk .= substr($bytes, 0, $needed);
-                $offset = $needed;
-                yield $chunk;
-                $chunk = '';
-            }
-            while ($count - $offset >= $chunkSize) {
-                yield substr($bytes, $offset, $chunkSize);
-                $offset += $chunkSize;
-            }
-            if ($offset < $count) {
-                $chunk = substr($bytes, $offset);
-            }
-        }
-        if ($chunk !== '') {
-            yield $chunk;
-        }
-    }
-
-    /**
-     * @param resource $handle
-     * @param positive-int $length
-     * @throws FileReadException
-     */
-    private static function readNative($handle, int $length): ?string
-    {
-        set_error_handler(self::nativeWarning(...), E_WARNING | E_NOTICE);
-        try {
-            if (feof($handle)) {
-                return null;
-            }
-            $chunk = fread($handle, $length);
-            if ($chunk === false || strlen($chunk) > $length) {
-                throw new FileReadException('Unable to read file content.');
-            }
-            if ($chunk === '') {
-                if (!feof($handle)) {
-                    throw new FileReadException('File made no progress before EOF.');
-                }
-                return null;
-            }
-            return $chunk;
-        } catch (\ErrorException|\ValueError $error) {
-            throw new FileReadException('Unable to read file content.', previous: $error);
-        } finally {
-            restore_error_handler();
-        }
-    }
-
-    /**
-     * @param resource $handle
-     * @throws FileReadException
-     */
-    private static function seek($handle, int $offset): void
-    {
-        set_error_handler(self::nativeWarning(...), E_WARNING | E_NOTICE);
-        try {
-            if (fseek($handle, $offset, SEEK_SET) !== 0) {
-                throw new FileReadException('Unable to seek file.');
-            }
-        } catch (\ErrorException|\ValueError $error) {
-            throw new FileReadException('Unable to seek file.', previous: $error);
-        } finally {
-            restore_error_handler();
         }
     }
 

@@ -24,6 +24,8 @@ jobs:
           coverage: none
           tools: composer:v2
       - run: composer validate --strict
+      - run: composer config repositories.resource-reader vcs https://github.com/componenta/resource-stream-reader
+      - run: composer require 'componenta/resource-stream-reader:dev-main' --no-update --no-interaction
       - run: composer install --no-interaction --prefer-dist
       - name: PHP syntax
         shell: bash

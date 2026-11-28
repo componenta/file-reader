@@ -4,6 +4,7 @@
     "type": "library",
     "license": "MIT",
     "require": {
+        "componenta/resource-stream-reader": "^1.0",
         "php": "^8.4"
     },
     "require-dev": {
