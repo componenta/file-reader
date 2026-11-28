@@ -111,6 +111,30 @@ namespace {
                 throw new LogicException('Both failures must remain available.', previous: $caught);
             }
         }
+        foreach (['readChunks', 'readLines'] as $method) {
+            try {
+                iterator_to_array(FileReader::$method($path));
+                throw new LogicException('Expected closing failure at exhaustion.');
+            } catch (FileReadException $caught) {
+                if ($caught->readFailure !== null || !$caught->getPrevious() instanceof ErrorException) {
+                    throw new LogicException('Wrong cause for close-only failure.', previous: $caught);
+                }
+            }
+
+            $retained = FileReader::$method($path);
+            if ($retained->current() === null) {
+                throw new LogicException('Fixture must suspend after yielding data.');
+            }
+            try {
+                unset($retained);
+                throw new LogicException('Expected closing failure when releasing generator.');
+            } catch (FileReadException $caught) {
+                if ($caught->readFailure !== null || !$caught->getPrevious() instanceof ErrorException) {
+                    throw new LogicException('Wrong cause on generator destruction.', previous: $caught);
+                }
+            }
+        }
+
         $previous = set_error_handler(static fn (): bool => true);
         restore_error_handler();
         if ($previous !== $handler || $GLOBALS['opens'] !== $GLOBALS['closes']) {

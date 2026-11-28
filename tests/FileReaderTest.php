@@ -438,3 +438,36 @@ test('short native reads do not alter logical chunk boundaries or line contents'
     }
 });
 
+test('range and tail support offsets beyond two GiB without loading preceding bytes', function (): void {
+    if (PHP_INT_SIZE < 8 || PHP_OS_FAMILY === 'Windows') {
+        $this->markTestSkipped('64-bit POSIX sparse-file support required.');
+    }
+    $path = readerFixture('');
+    $offset = 3 * 1024 * 1024 * 1024;
+    try {
+        $handle = fopen($path, 'wb');
+        Assert::assertIsResource($handle);
+        try {
+            // A sparse fixture needs only one allocated data block.
+            Assert::assertSame(0, fseek($handle, $offset));
+            Assert::assertSame(8, fwrite($handle, 'lastdata'));
+        } finally {
+            fclose($handle);
+        }
+        clearstatcache(true, $path);
+        Assert::assertSame($offset + 8, filesize($path));
+        Assert::assertSame('lastdata', FileReader::readRange($path, $offset, 8));
+        Assert::assertSame("\0\0lastdata", FileReader::readRange($path, $offset - 2, 10));
+        Assert::assertSame('lastdata', FileReader::readTail($path, 8));
+        Assert::assertSame('', FileReader::readRange($path, $offset + 8, 1));
+        try {
+            FileReader::read($path, 1024);
+            Assert::fail('Expected the initial size limit.');
+        } catch (FileSizeLimitException $error) {
+            Assert::assertSame(1024, $error->maxBytes);
+        }
+    } finally {
+        unlink($path);
+    }
+});
+
