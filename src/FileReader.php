@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Componenta\Stdlib;
 
 use Componenta\Stdlib\Exception\FileExceptionInterface;
+use Componenta\Stdlib\Exception\FileCloseException;
 use Componenta\Stdlib\Exception\FileLineSizeLimitException;
 use Componenta\Stdlib\Exception\FileLockException;
 use Componenta\Stdlib\Exception\FileReadException;
@@ -447,7 +448,7 @@ final class FileReader
 
     /**
      * @param resource $handle
-     * @throws FileReadException
+     * @throws FileCloseException
      */
     private static function close($handle, ?\Throwable $failure): void
     {
@@ -456,14 +457,14 @@ final class FileReader
             $closed = fclose($handle);
         } catch (\Throwable $error) {
             if ($failure !== null || $error instanceof \ErrorException || $error instanceof \ValueError) {
-                throw new FileReadException('Unable to close file.', previous: $error, readFailure: $failure);
+                throw new FileCloseException('Unable to close file.', previous: $error, readFailure: $failure);
             }
             throw $error;
         } finally {
             restore_error_handler();
         }
         if (!$closed) {
-            throw new FileReadException('Unable to close file.', readFailure: $failure);
+            throw new FileCloseException('Unable to close file.', readFailure: $failure);
         }
     }
 

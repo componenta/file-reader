@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Componenta\Stdlib\Exception;
 
 /** Opening, inspecting, reading or closing a file failed. */
-final class FileReadException extends \RuntimeException implements FileExceptionInterface
+class FileReadException extends \RuntimeException implements FileExceptionInterface
 {
     public function __construct(
         string $message,

@@ -34,7 +34,8 @@ namespace {
             \Componenta\Stdlib\FileReader::{$_SERVER['argv'][3] ?? 'readPrefix'}($_SERVER['argv'][1], 8192);
             throw new \LogicException('Expected a cleanup failure.');
         } catch (\Componenta\Stdlib\Exception\FileReadException $error) {
-            if (!$error->getPrevious() instanceof \ErrorException
+            if (!$error instanceof \Componenta\Stdlib\Exception\FileCloseException
+                || !$error->getPrevious() instanceof \ErrorException
                 || $error->getPrevious()->getMessage() !== 'Simulated close failure.'
                 || !$error->readFailure instanceof \LogicException
                 || $error->readFailure->getMessage() !== 'Original read defect.') {

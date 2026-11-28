@@ -36,6 +36,7 @@ namespace {
     use Componenta\Stdlib\FileReader;
     use Componenta\Stdlib\Exception\FileLineSizeLimitException;
     use Componenta\Stdlib\Exception\FileReadException;
+    use Componenta\Stdlib\Exception\FileCloseException;
 
     $GLOBALS['opens'] = 0;
     $GLOBALS['closes'] = 0;
@@ -116,7 +117,7 @@ namespace {
                 iterator_to_array(FileReader::$method($path));
                 throw new LogicException('Expected closing failure at exhaustion.');
             } catch (FileReadException $caught) {
-                if ($caught->readFailure !== null || !$caught->getPrevious() instanceof ErrorException) {
+                if (!$caught instanceof FileCloseException || $caught->readFailure !== null || !$caught->getPrevious() instanceof ErrorException) {
                     throw new LogicException('Wrong cause for close-only failure.', previous: $caught);
                 }
             }
@@ -129,7 +130,7 @@ namespace {
                 unset($retained);
                 throw new LogicException('Expected closing failure when releasing generator.');
             } catch (FileReadException $caught) {
-                if ($caught->readFailure !== null || !$caught->getPrevious() instanceof ErrorException) {
+                if (!$caught instanceof FileCloseException || $caught->readFailure !== null || !$caught->getPrevious() instanceof ErrorException) {
                     throw new LogicException('Wrong cause on generator destruction.', previous: $caught);
                 }
             }

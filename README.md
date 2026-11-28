@@ -192,6 +192,7 @@ All expected file failures implement [`FileExceptionInterface`](src/Exception/Fi
 | `InvalidFileException` | Invalid path, unsupported wrapper or nonregular file. |
 | `FileUnavailableException` | Path cannot be resolved or accessed. |
 | `FileReadException` | Opening, inspecting, positioning, reading or closing the handle failed. |
+| `FileCloseException` | Closing the owned handle failed; extends `FileReadException`. |
 | `FileLockException` | A requested shared lock could not be acquired. |
 | `FileSizeLimitException` | A complete read would exceed the requested byte limit. |
 | `FileLineSizeLimitException` | A line exceeds the configured byte limit. |
