@@ -179,7 +179,7 @@ The reader verifies the opened regular file before acquiring its lock and refres
 
 Shared locks allow other shared readers. They coordinate with writers that acquire an exclusive lock on the same file. The reader holds its lock until the owned descriptor is closed, including while a generator is suspended. For lazy methods, acquisition occurs on first iteration, not when creating the generator. A retained generator after `break` still holds its lock; release it promptly to avoid delaying writers.
 
-If acquisition fails, `FileLockException` is thrown. Its `wouldBlock` property is true only when PHP reports lock contention for nonblocking acquisition; other failures have false. An underlying native exception is retained in `getPrevious()` when available.
+If acquisition fails or PHP's native `flock()` function is disabled, `FileLockException` is thrown. Unlocked reads do not require `flock()`. Its `wouldBlock` property is true only when PHP reports lock contention for nonblocking acquisition; other failures have false. An underlying native exception is retained in `getPrevious()` when available.
 
 Locks may be advisory, depending on platform and filesystem. Writers must cooperate; locking an opened file does not protect the path against replacement or provide an atomic snapshot against uncooperative writes. Blocking mode can wait indefinitely and blocks the PHP execution context. Nonblocking mode avoids waiting for lock acquisition, but is not asynchronous file I/O.
 

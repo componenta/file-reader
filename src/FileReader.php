@@ -316,6 +316,11 @@ final class FileReader
         if ($operation === 0) {
             return;
         }
+        // Locking is optional. A disabled native function must not break
+        // unlocked reads or leak an undefined-function Error to the caller.
+        if (!function_exists('flock')) {
+            throw new FileLockException();
+        }
         $wouldBlock = 0;
         try {
             $acquired = flock($handle, $operation, $wouldBlock);

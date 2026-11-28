@@ -272,3 +272,95 @@ test('native lock failures preserve causes and restore handlers and resources', 
         unlink($path);
     }
 });
+
+test('zero-byte operations honor requested locks and release them on completion', function (): void {
+    if (PHP_OS_FAMILY === 'Windows') {
+        $this->markTestSkipped('Independent same-process flock handles require POSIX semantics.');
+    }
+    $path = lockFixture('');
+    $writer = fopen($path, 'r+b');
+    Assert::assertIsResource($writer);
+    $operations = [
+        static fn (FileReadLock $lock): string => FileReader::read($path, 0, $lock),
+        static fn (FileReadLock $lock): string => FileReader::readPrefix($path, 0, $lock),
+        static fn (FileReadLock $lock): string => FileReader::readRange($path, 10, 0, $lock),
+        static fn (FileReadLock $lock): string => FileReader::readTail($path, 0, $lock),
+        static fn (FileReadLock $lock): string => implode('', iterator_to_array(FileReader::readChunks($path, maxBytes: 0, lock: $lock))),
+        static fn (FileReadLock $lock): string => implode('', iterator_to_array(FileReader::readLines($path, maxBytes: 0, maxLineBytes: 0, lock: $lock))),
+    ];
+    try {
+        Assert::assertTrue(flock($writer, LOCK_EX | LOCK_NB));
+        foreach ($operations as $read) {
+            Assert::assertSame('', $read(FileReadLock::None));
+            try {
+                $read(FileReadLock::SharedNonBlocking);
+                Assert::fail('Expected contention even for a zero-byte read.');
+            } catch (FileLockException $error) {
+                Assert::assertTrue($error->wouldBlock);
+            }
+        }
+        Assert::assertTrue(flock($writer, LOCK_UN));
+        foreach ($operations as $read) {
+            foreach ([FileReadLock::Shared, FileReadLock::SharedNonBlocking] as $lock) {
+                Assert::assertSame('', $read($lock));
+                Assert::assertTrue(flock($writer, LOCK_EX | LOCK_NB));
+                Assert::assertTrue(flock($writer, LOCK_UN));
+            }
+        }
+    } finally {
+        fclose($writer);
+        unlink($path);
+    }
+});
+
+test('a waiting reader keeps the verified descriptor when the path is replaced', function (string $method): void {
+    if (PHP_OS_FAMILY === 'Windows' || !function_exists('proc_open')) {
+        $this->markTestSkipped('POSIX rename and subprocess locking required.');
+    }
+    $path = lockFixture("a\nb\n");
+    $replacement = lockFixture("x\ny\n");
+    $writer = fopen($path, 'r+b');
+    Assert::assertIsResource($writer);
+    try {
+        Assert::assertTrue(flock($writer, LOCK_EX | LOCK_NB));
+        lockProbe($path, $method, FileReadLock::Shared, static function ($pipe) use ($writer, $method, $path, $replacement): void {
+            Assert::assertSame('LOCK', lockProbeLine($pipe));
+            Assert::assertTrue(rename($replacement, $path));
+            Assert::assertTrue(flock($writer, LOCK_UN));
+            $expected = $method === 'readTail' ? "b\n" : "a\nb\n";
+            Assert::assertSame('RESULT ' . base64_encode($expected), lockProbeLine($pipe));
+        });
+        Assert::assertSame("x\ny\n", FileReader::read($path, lock: FileReadLock::SharedNonBlocking));
+    } finally {
+        fclose($writer);
+        if (file_exists($replacement)) {
+            unlink($replacement);
+        }
+        unlink($path);
+    }
+})->with(['read', 'readTail']);
+
+test('disabled flock is an expected optional lock failure while unlocked reads still work', function (): void {
+    if (!function_exists('proc_open')) {
+        $this->markTestSkipped('Subprocess support required.');
+    }
+    $path = lockFixture("a\nb\n");
+    try {
+        $process = proc_open(
+            [PHP_BINARY, '-d', 'disable_functions=flock', __DIR__ . '/fixtures/disabled-flock.php', $path],
+            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+        );
+        Assert::assertIsResource($process);
+        fclose($pipes[0]);
+        $output = stream_get_contents($pipes[1]);
+        $errors = stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        Assert::assertSame(0, proc_close($process), (string) $errors);
+        Assert::assertSame("Disabled flock contract verified.\n", $output);
+    } finally {
+        unlink($path);
+    }
+});
+
