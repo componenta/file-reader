@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Componenta\Stdlib\Benchmarks;
 
 use Componenta\Stdlib\FileReader;
+use Componenta\Stdlib\FileReadLock;
 use PhpBench\Attributes as Bench;
 
 #[Bench\Revs(100)]
@@ -50,6 +51,16 @@ final class FileReaderBench
     public function benchReadSmall(): void
     {
         FileReader::read($this->small, 1024);
+    }
+
+    public function benchReadSmallShared(): void
+    {
+        FileReader::read($this->small, 1024, FileReadLock::Shared);
+    }
+
+    public function benchReadSmallSharedNonBlocking(): void
+    {
+        FileReader::read($this->small, 1024, FileReadLock::SharedNonBlocking);
     }
 
     public function benchReadLarge(): void

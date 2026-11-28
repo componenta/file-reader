@@ -32,7 +32,7 @@ Stateless utility with six static operations.
 
 ### `read()`
 
-`read(string $path, ?int $maxBytes = null): string`
+`read(string $path, ?int $maxBytes = null, FileReadLock $lock = FileReadLock::None): string`
 
 Reads the entire file from its beginning. When a limit is supplied, rejects a file that exceeds it, including growth during the read. Does not return a truncated successful result.
 
@@ -40,6 +40,7 @@ Reads the entire file from its beginning. When a limit is supplied, rejects a fi
 | --- | --- |
 | `$path` | Caller-authorized local regular file path. Absolute or relative. |
 | `$maxBytes` | Maximum permitted size in bytes; nonnegative. `null` (default) means no explicit byte limit. Zero permits only an empty file. |
+| `$lock` | Shared-lock mode; defaults to `FileReadLock::None`. |
 
 **Returns:** Binary-safe file contents, or an empty string for an empty file.
 
@@ -47,7 +48,7 @@ Reads the entire file from its beginning. When a limit is supplied, rejects a fi
 
 ### `readPrefix()`
 
-`readPrefix(string $path, int $maxBytes): string`
+`readPrefix(string $path, int $maxBytes, FileReadLock $lock = FileReadLock::None): string`
 
 Reads at most the requested number of bytes from the beginning. A longer file is allowed.
 
@@ -55,6 +56,7 @@ Reads at most the requested number of bytes from the beginning. A longer file is
 | --- | --- |
 | `$path` | Caller-authorized local regular file path. Absolute or relative. |
 | `$maxBytes` | Maximum bytes returned; nonnegative. Zero still validates and opens the file, but returns no bytes. |
+| `$lock` | Shared-lock mode; defaults to `FileReadLock::None`. |
 
 **Returns:** Binary-safe prefix, which may be shorter than the limit at EOF.
 
@@ -62,7 +64,7 @@ Reads at most the requested number of bytes from the beginning. A longer file is
 
 ### `readRange()`
 
-`readRange(string $path, int $offset, int $length): string`
+`readRange(string $path, int $offset, int $length, FileReadLock $lock = FileReadLock::None): string`
 
 Reads a binary range from the given byte offset, without loading the preceding bytes. A positive offset at or beyond the opened file's reported size returns an empty string.
 
@@ -71,6 +73,7 @@ Reads a binary range from the given byte offset, without loading the preceding b
 | `$path` | Authorized local regular file path. |
 | `$offset` | Nonnegative zero-based byte position. |
 | `$length` | Maximum number of returned bytes; nonnegative. |
+| `$lock` | Shared-lock mode; defaults to `FileReadLock::None`. |
 
 **Returns:** At most `$length` bytes, possibly fewer at EOF. Zero length still validates and opens the file.
 
@@ -78,7 +81,7 @@ Reads a binary range from the given byte offset, without loading the preceding b
 
 ### `readTail()`
 
-`readTail(string $path, int $length): string`
+`readTail(string $path, int $length, FileReadLock $lock = FileReadLock::None): string`
 
 Reads the last requested bytes based on the opened file's reported size. If the file is shorter, reads its available contents. Concurrent changes may affect the result; pseudo-files reporting zero size yield an empty tail.
 
@@ -86,6 +89,7 @@ Reads the last requested bytes based on the opened file's reported size. If the 
 | --- | --- |
 | `$path` | Authorized local regular file path. |
 | `$length` | Maximum number of returned bytes; nonnegative. |
+| `$lock` | Shared-lock mode; defaults to `FileReadLock::None`. |
 
 **Returns:** Bytes in their original order, at most `$length`. Zero length still validates and opens the file.
 
@@ -93,7 +97,7 @@ Reads the last requested bytes based on the opened file's reported size. If the 
 
 ### `readChunks()`
 
-`readChunks(string $path, int $chunkSize = 65536, ?int $maxBytes = null): Generator`
+`readChunks(string $path, int $chunkSize = 65536, ?int $maxBytes = null, FileReadLock $lock = FileReadLock::None): Generator`
 
 Reads a file incrementally. Each yielded chunk is nonempty and has exactly `$chunkSize` bytes, except the final chunk if shorter. Empty files yield nothing.
 
@@ -102,6 +106,7 @@ Reads a file incrementally. Each yielded chunk is nonempty and has exactly `$chu
 | `$path` | Authorized local regular file path. |
 | `$chunkSize` | Positive number of bytes per yielded chunk; defaults to 64 KiB. |
 | `$maxBytes` | Optional nonnegative total file byte limit. `null` means unlimited. |
+| `$lock` | Shared-lock mode; defaults to `FileReadLock::None`. |
 
 **Returns:** A one-shot `Generator<int, string, mixed, void>` with consecutive zero-based keys.
 
@@ -109,7 +114,7 @@ Reads a file incrementally. Each yielded chunk is nonempty and has exactly `$chu
 
 ### `readLines()`
 
-`readLines(string $path, ?int $maxBytes = null, ?int $maxLineBytes = null): Generator`
+`readLines(string $path, ?int $maxBytes = null, ?int $maxLineBytes = null, FileReadLock $lock = FileReadLock::None): Generator`
 
 Reads LF-delimited lines as binary strings. LF and CRLF terminators are preserved; a lone CR is data. Empty lines are returned, a trailing LF does not create an additional empty line, and a final unterminated line is returned as-is. No character encoding conversion or BOM removal is performed.
 
@@ -118,6 +123,7 @@ Reads LF-delimited lines as binary strings. LF and CRLF terminators are preserve
 | `$path` | Authorized local regular file path. |
 | `$maxBytes` | Optional nonnegative total file byte limit. `null` means unlimited. |
 | `$maxLineBytes` | Optional nonnegative limit for one line, including its terminator. `null` means unlimited. |
+| `$lock` | Shared-lock mode; defaults to `FileReadLock::None`. |
 
 **Returns:** A one-shot `Generator<int, string, mixed, void>` with consecutive zero-based keys. An empty file yields nothing.
 
@@ -142,6 +148,41 @@ Numeric arguments are checked immediately; path validation and opening occur at 
 An initial oversized file fails before any item is yielded. A later I/O or size-limit failure may occur after items have been delivered; earlier items are not rolled back. Consumers requiring all-or-nothing side effects must provide their own transaction or use a synchronous read. Memory for chunks depends on the chunk size, and memory for lines depends on the longest line; retaining yielded items defeats incremental processing.
 
 
+## File locking
+
+[`FileReadLock`](src/FileReadLock.php) is an optional policy shared by all six methods. Existing calls do not acquire a lock.
+
+| Case | Behavior |
+| --- | --- |
+| `None` | No lock is acquired (default). |
+| `Shared` | Wait for a shared lock (`LOCK_SH`); there is no reader-imposed timeout. |
+| `SharedNonBlocking` | Try to acquire a shared lock without waiting (`LOCK_SH` + `LOCK_NB`). |
+
+```php
+use Componenta\Stdlib\Exception\FileLockException;
+use Componenta\Stdlib\FileReader;
+use Componenta\Stdlib\FileReadLock;
+
+$content = FileReader::read($authorizedPath, maxBytes: 1048576, lock: FileReadLock::Shared);
+
+try {
+    $prefix = FileReader::readPrefix($authorizedPath, 8192, lock: FileReadLock::SharedNonBlocking);
+} catch (FileLockException $error) {
+    if (!$error->wouldBlock) {
+        throw $error;
+    }
+    // Another incompatible lock prevented acquisition.
+}
+```
+
+The reader verifies the opened regular file before acquiring its lock and refreshes its metadata afterwards. A cooperating writer may have changed the size while a reader was waiting. The limit and range/tail positioning therefore use the post-lock size. Even a zero-length read acquires the requested lock.
+
+Shared locks allow other shared readers. They coordinate with writers that acquire an exclusive lock on the same file. The reader holds its lock until the owned descriptor is closed, including while a generator is suspended. For lazy methods, acquisition occurs on first iteration, not when creating the generator. A retained generator after `break` still holds its lock; release it promptly to avoid delaying writers.
+
+If acquisition fails, `FileLockException` is thrown. Its `wouldBlock` property is true only when PHP reports lock contention for nonblocking acquisition; other failures have false. An underlying native exception is retained in `getPrevious()` when available.
+
+Locks may be advisory, depending on platform and filesystem. Writers must cooperate; locking an opened file does not protect the path against replacement or provide an atomic snapshot against uncooperative writes. Blocking mode can wait indefinitely and blocks the PHP execution context. Nonblocking mode avoids waiting for lock acquisition, but is not asynchronous file I/O.
+
 ## Exceptions
 
 All expected file failures implement [`FileExceptionInterface`](src/Exception/FileExceptionInterface.php), in `Componenta\Stdlib\Exception`.
@@ -151,6 +192,7 @@ All expected file failures implement [`FileExceptionInterface`](src/Exception/Fi
 | `InvalidFileException` | Invalid path, unsupported wrapper or nonregular file. |
 | `FileUnavailableException` | Path cannot be resolved or accessed. |
 | `FileReadException` | Opening, inspecting, positioning, reading or closing the handle failed. |
+| `FileLockException` | A requested shared lock could not be acquired. |
 | `FileSizeLimitException` | A complete read would exceed the requested byte limit. |
 | `FileLineSizeLimitException` | A line exceeds the configured byte limit. |
 
@@ -172,4 +214,4 @@ try {
 
 ## Limits and security
 
-URLs, stream wrappers, paths containing NUL, directories and special files are rejected. The reader verifies file type and checks identity where supported; stale path resolution can trigger invalidation of PHP's realpath cache. These checks are not an authorization boundary and cannot eliminate filesystem races. The file may change in place during reading; the reader does not lock it or promise an atomic filesystem snapshot. A byte limit is not an absolute memory or execution-time limit. Native platform behavior and available filesystem identity information affect these guarantees.
+URLs, stream wrappers, paths containing NUL, directories and special files are rejected. The reader verifies file type and checks identity where supported; stale path resolution can trigger invalidation of PHP's realpath cache. These checks are not an authorization boundary and cannot eliminate filesystem races. Without a requested shared lock, the file may change in place during reading. Even with a lock, the reader cannot promise an atomic filesystem snapshot against uncooperative writers. A byte limit is not an absolute memory or execution-time limit. Native platform behavior and available filesystem identity information affect these guarantees.
