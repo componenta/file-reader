@@ -248,14 +248,27 @@ final class FileReader
             }
 
             try {
-                yield from $consume($handle, $size);
-            } catch (ResourceStreamReadSizeLimitException $error) {
-                throw new FileSizeLimitException($error->maxBytes);
-            } catch (ResourceStreamReadLineSizeLimitException $error) {
-                throw new FileLineSizeLimitException($error->maxLineBytes);
-            } catch (ResourceStreamReadException $error) {
-                // Preserve the native cause exposed by the existing FileReader contract.
-                throw new FileReadException($error->getMessage(), previous: $error->getPrevious() ?? $error);
+                foreach ($consume($handle, $size) as $key => $chunk) {
+                    try {
+                        yield $key => $chunk;
+                    } catch (\Throwable $error) {
+                        // Exceptions injected by the consumer are not native read
+                        // failures, even when they implement the dependency contract.
+                        $failure = $error;
+                        throw $error;
+                    }
+                }
+            } catch (ResourceStreamReadSizeLimitException|ResourceStreamReadLineSizeLimitException|ResourceStreamReadException $error) {
+                if ($failure === $error) {
+                    throw $error;
+                }
+                throw match (true) {
+                    $error instanceof ResourceStreamReadSizeLimitException => new FileSizeLimitException($error->maxBytes),
+                    $error instanceof ResourceStreamReadLineSizeLimitException => new FileLineSizeLimitException($error->maxLineBytes),
+                    // Keep the original native cause, without exposing a new
+                    // dependency exception as part of the public file contract.
+                    default => new FileReadException($error->getMessage(), previous: $error->getPrevious()),
+                };
             }
         } catch (\Throwable $error) {
             $failure = $error;
