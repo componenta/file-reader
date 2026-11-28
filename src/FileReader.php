@@ -91,7 +91,7 @@ final class FileReader
                 while (($complete || $remaining > 0) && !feof($handle)) {
                     // Probe one extra byte only for a complete read at the limit.
                     // Do not allocate maxBytes upfront or add one to PHP_INT_MAX.
-                    $length = $remaining === 0 ? 1 : min(self::READ_CHUNK_BYTES, $remaining);
+                    $length = $remaining <= 0 ? 1 : min(self::READ_CHUNK_BYTES, $remaining);
                     $chunk = fread($handle, $length);
                     if ($chunk === false) {
                         throw new FileReadException('Unable to read file content.');
