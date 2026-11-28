@@ -96,6 +96,20 @@ final class FileReaderBench
         }
     }
 
+    public function benchReadByteChunks(): void
+    {
+        foreach (FileReader::readChunks($this->small, 1) as $chunk) {
+            strlen($chunk);
+        }
+    }
+
+    public function benchReadOddChunks(): void
+    {
+        foreach (FileReader::readChunks($this->large, 8191) as $chunk) {
+            strlen($chunk);
+        }
+    }
+
     public function benchReadLines(): void
     {
         foreach (FileReader::readLines($this->lines, maxLineBytes: 1024) as $line) {

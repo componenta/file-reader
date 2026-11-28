@@ -247,7 +247,7 @@ test('lazy chunks have stable consecutive keys and exact sizes except the last',
     } finally {
         unlink($path);
     }
-})->with([1, 3, 65535, 65536, 65537, 131083, PHP_INT_MAX]);
+})->with([1, 3, 7, 1024, 8191, 8192, 8193, 65535, 65536, 65537, 131083, PHP_INT_MAX]);
 
 test('empty files yield neither chunks nor lines even at zero limits', function (): void {
     $path = readerFixture('');
@@ -424,4 +424,17 @@ test('streaming reads do not buffer a file larger than the process memory limit'
         unlink($path);
     }
 })->with(['readChunks', 'readLines']);
+
+test('short native reads do not alter logical chunk boundaries or line contents', function (): void {
+    if (!function_exists('proc_open')) {
+        $this->markTestSkipped('Subprocess support required.');
+    }
+    $bytes = str_repeat("abc\0\xff\r\n", 17) . 'end';
+    $path = readerFixture($bytes);
+    try {
+        Assert::assertSame("Short reads and EOF failure verified.\n", runReaderFixture('short-native-reads', $path));
+    } finally {
+        unlink($path);
+    }
+});
 

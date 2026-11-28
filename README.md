@@ -137,7 +137,7 @@ foreach (FileReader::readLines($authorizedPath, maxLineBytes: 65536) as $line) {
 }
 ```
 
-Numeric arguments are checked immediately; path validation and opening occur at first iteration. Relative paths are resolved at that time. Exhaustion or failure closes the handle. Breaking a loop while retaining its generator does not close the handle: release all references to that generator if it is no longer needed. Separate calls create independent generators. Temporary PHP error handlers are not active while iteration is suspended.
+Numeric arguments are checked immediately; path validation and opening occur at first iteration. Relative paths are resolved at that time. Exhaustion or failure closes the handle. Breaking a loop while retaining its generator does not close the handle: release all references to that generator if it is no longer needed. Separate calls create independent generators. Small logical chunks may be read ahead into a bounded 64 KiB buffer; delivery never exceeds the configured byte limit. Temporary PHP error handlers are not active while iteration is suspended.
 
 An initial oversized file fails before any item is yielded. A later I/O or size-limit failure may occur after items have been delivered; earlier items are not rolled back. Consumers requiring all-or-nothing side effects must provide their own transaction or use a synchronous read. Memory for chunks depends on the chunk size, and memory for lines depends on the longest line; retaining yielded items defeats incremental processing.
 
