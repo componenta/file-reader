@@ -27,4 +27,6 @@ jobs:
       - run: find src tests benchmarks -name '*.php' -print0 | xargs -0 -n1 php -l
       - run: composer check
       - run: composer bench
-      - run: composer audit
+      # PHPBench 1.x still uses doctrine/annotations; report abandoned dev packages.
+      # Security advisories still fail this job.
+      - run: composer audit --abandoned=report
