@@ -11,6 +11,7 @@ use Componenta\Stdlib\Exception\FileSizeLimitException;
 use Componenta\Stdlib\FileReader;
 use Componenta\Stdlib\FileReadLock;
 use PHPUnit\Framework\Assert;
+use Componenta\Stdlib\Tests\Support\ReaderFixture;
 
 function lockFixture(string $content): string
 {
@@ -267,7 +268,7 @@ test('native lock failures preserve causes and restore handlers and resources', 
     }
     $path = lockFixture("a\nb\n");
     try {
-        Assert::assertSame("Lock failures verified.\n", runReaderFixture('lock-failures', $path));
+        Assert::assertSame("Lock failures verified.\n", ReaderFixture::run('lock-failures', $path));
     } finally {
         unlink($path);
     }

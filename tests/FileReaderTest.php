@@ -12,6 +12,7 @@ use Componenta\Stdlib\Exception\FileUnavailableException;
 use Componenta\Stdlib\Exception\InvalidFileException;
 use Componenta\Stdlib\FileReader;
 use PHPUnit\Framework\Assert;
+use Componenta\Stdlib\Tests\Support\ReaderFixture;
 
 function readerFixture(string $bytes): string
 {
@@ -21,23 +22,6 @@ function readerFixture(string $bytes): string
     return $path;
 }
 
-function runReaderFixture(string $name, string ...$arguments): string
-{
-    $process = proc_open(
-        [PHP_BINARY, __DIR__ . '/fixtures/' . $name . '.php', ...$arguments],
-        [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
-        $pipes,
-    );
-    Assert::assertIsResource($process);
-    fclose($pipes[0]);
-    $output = stream_get_contents($pipes[1]);
-    $errors = stream_get_contents($pipes[2]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-    Assert::assertSame(0, proc_close($process), (string) $output . (string) $errors);
-    Assert::assertIsString($output);
-    return $output;
-}
 
 test('complete reads preserve exact binary content across chunk boundaries', function (int $size): void {
     $bytes = substr(str_repeat("x\0\xff", intdiv($size, 3) + 1), 0, $size);
@@ -133,7 +117,7 @@ test('special files and a substituted FIFO are rejected without blocking', funct
         } catch (InvalidFileException) {
             Assert::assertTrue(true);
         }
-        Assert::assertSame("Rejected substituted FIFO.\n", runReaderFixture('replace-with-fifo', $path, $fifo, $method));
+        Assert::assertSame("Rejected substituted FIFO.\n", ReaderFixture::run('replace-with-fifo', $path, $fifo, $method));
     } finally {
         foreach ([$path, $fifo] as $entry) {
             if (file_exists($entry)) {
@@ -169,7 +153,7 @@ test('growth after the opened-file size check is bounded', function (string $met
     }
     $path = readerFixture('abcd');
     try {
-        Assert::assertSame("Growth handled.\n", runReaderFixture('file-growth', $path, $method));
+        Assert::assertSame("Growth handled.\n", ReaderFixture::run('file-growth', $path, $method));
     } finally {
         unlink($path);
     }
@@ -181,8 +165,8 @@ test('stalled reads and double failures retain their cause and restore the calle
     }
     $path = readerFixture('plain text');
     try {
-        Assert::assertSame("Both failures preserved; handler restored.\n", runReaderFixture('file-cleanup-failure', $path, 'unused', $method));
-        Assert::assertSame("Stalled read rejected.\n", runReaderFixture('stalled-read', $path, $method));
+        Assert::assertSame("Both failures preserved; handler restored.\n", ReaderFixture::run('file-cleanup-failure', $path, 'unused', $method));
+        Assert::assertSame("Stalled read rejected.\n", ReaderFixture::run('stalled-read', $path, $method));
     } finally {
         unlink($path);
     }
@@ -385,7 +369,7 @@ test('iterator limits still reject growth after the opened file size check', fun
     }
     $path = readerFixture("a\nb\n");
     try {
-        Assert::assertSame("Iterator growth rejected.\n", runReaderFixture('iterator-growth', $path, $method));
+        Assert::assertSame("Iterator growth rejected.\n", ReaderFixture::run('iterator-growth', $path, $method));
     } finally {
         unlink($path);
     }
@@ -397,7 +381,7 @@ test('seek failures, lazy handle lifetime and close failures are observable and 
     }
     $path = readerFixture("aa\nbb\ncc\n");
     try {
-        Assert::assertSame("Lifetime and cleanup verified.\n", runReaderFixture('iterator-lifetime', $path));
+        Assert::assertSame("Lifetime and cleanup verified.\n", ReaderFixture::run('iterator-lifetime', $path));
     } finally {
         unlink($path);
     }
@@ -419,7 +403,7 @@ test('streaming reads do not buffer a file larger than the process memory limit'
         } finally {
             fclose($file);
         }
-        Assert::assertSame("Bounded memory verified.\n", runReaderFixture('streaming-memory', $path, $method));
+        Assert::assertSame("Bounded memory verified.\n", ReaderFixture::run('streaming-memory', $path, $method));
     } finally {
         unlink($path);
     }
@@ -432,7 +416,7 @@ test('short native reads do not alter logical chunk boundaries or line contents'
     $bytes = str_repeat("abc\0\xff\r\n", 17) . 'end';
     $path = readerFixture($bytes);
     try {
-        Assert::assertSame("Short reads and EOF failure verified.\n", runReaderFixture('short-native-reads', $path));
+        Assert::assertSame("Short reads and EOF failure verified.\n", ReaderFixture::run('short-native-reads', $path));
     } finally {
         unlink($path);
     }
