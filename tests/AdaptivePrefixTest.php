@@ -136,3 +136,72 @@ test('adaptive native reads preserve the boundary, descriptor and combined failu
         unlink($path);
     }
 })->with(['stop', 'extend', 'read', 'close']);
+
+
+test('adaptive file prefix supports multiple exact extents on a single descriptor', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'file-prefix-stages-');
+    Assert::assertIsString($path);
+    try {
+        Assert::assertSame(13, file_put_contents($path, 'abcdefghijklm'));
+        $seen = [];
+        $result = FileReader::readAdaptivePrefix($path, 2, 12, static function (string $prefix) use (&$seen): int|bool {
+            $seen[] = $prefix;
+            return match (strlen($prefix)) {
+                2 => 5,
+                5 => 8,
+                8 => false,
+                default => throw new LogicException('Unexpected extent.'),
+            };
+        }, FileReadLock::Shared);
+        Assert::assertSame(['ab', 'abcde', 'abcdefgh'], $seen);
+        Assert::assertSame('abcdefgh', $result);
+        $handle = fopen($path, 'r+b');
+        Assert::assertIsResource($handle);
+        try {
+            Assert::assertTrue(flock($handle, LOCK_EX | LOCK_NB));
+        } finally {
+            fclose($handle);
+        }
+    } finally {
+        unlink($path);
+    }
+});
+
+test('adaptive file prefix rejects invalid later extents without leaking the lock', function (int $next): void {
+    $path = tempnam(sys_get_temp_dir(), 'file-prefix-stages-');
+    Assert::assertIsString($path);
+    try {
+        Assert::assertSame(8, file_put_contents($path, 'abcdefgh'));
+        try {
+            FileReader::readAdaptivePrefix($path, 3, 6, static fn (): int => $next, FileReadLock::Shared);
+            Assert::fail('Invalid next extent accepted.');
+        } catch (InvalidArgumentException) {
+            $handle = fopen($path, 'r+b');
+            Assert::assertIsResource($handle);
+            try {
+                Assert::assertTrue(flock($handle, LOCK_EX | LOCK_NB));
+            } finally {
+                fclose($handle);
+            }
+        }
+    } finally {
+        unlink($path);
+    }
+})->with([-1, 0, 3, 7]);
+
+test('adaptive file prefix does not call the consumer for an incomplete later extent', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'file-prefix-stages-');
+    Assert::assertIsString($path);
+    try {
+        Assert::assertSame(5, file_put_contents($path, 'abcde'));
+        $seen = [];
+        $value = FileReader::readAdaptivePrefix($path, 2, 9, static function (string $prefix) use (&$seen): int {
+            $seen[] = $prefix;
+            return 7;
+        });
+        Assert::assertSame('abcde', $value);
+        Assert::assertSame(['ab'], $seen);
+    } finally {
+        unlink($path);
+    }
+});

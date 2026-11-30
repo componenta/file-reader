@@ -54,13 +54,14 @@ final class FileReader
     }
 
     /**
-     * Read a probe and, only if requested, extend it up to maxBytes.
-     * The callback runs synchronously at most once after a complete probe,
-     * only when additional bytes are permitted. Both reads use the same
-     * opened file and lock. Do not acquire a conflicting lock in the callback.
+     * Read a probe, then optionally extend it in bounded stages on the same opened file.
+     * The callback receives each complete prefix before maxBytes is reached.
+     * false stops, true reads the rest of the budget, an integer requests a
+     * strictly greater total prefix length not exceeding maxBytes.
+     * Do not acquire a conflicting lock in the callback.
      *
-     * @param callable(string): bool $requiresMore
-     * @throws \InvalidArgumentException If probeBytes is not in [1, maxBytes].
+     * @param callable(string): (bool|int) $requiresMore
+     * @throws \InvalidArgumentException If a probe size or requested extent is invalid.
      * @throws FileExceptionInterface
      */
     public static function readAdaptivePrefix(
@@ -74,30 +75,40 @@ final class FileReader
             throw new \InvalidArgumentException('Probe size must be positive and no greater than the prefix budget.');
         }
 
-        $readMore = false;
+        $target = $probeBytes;
         $chunks = self::withFile(
             $path,
             $lock,
-            static function ($handle, int $size) use ($probeBytes, $maxBytes, &$readMore): \Generator {
-                yield ResourceStreamReader::readPrefix($handle, $probeBytes, ResourceStreamReadMode::Consume);
-                // The caller can change this captured flag while the yield is suspended.
-                /** @var bool $readMore */
-                if ($readMore) {
-                    yield ResourceStreamReader::readPrefix($handle, $maxBytes - $probeBytes, ResourceStreamReadMode::Consume);
+            static function ($handle, int $size) use (&$target): \Generator {
+                $read = 0;
+                while ($read < $target) {
+                    $end = $target;
+                    $chunk = ResourceStreamReader::readPrefix($handle, $end - $read, ResourceStreamReadMode::Consume);
+                    $read += strlen($chunk);
+                    yield $chunk;
+                    if ($read < $end) {
+                        return;
+                    }
                 }
             },
         );
 
         $prefix = '';
-        foreach ($chunks as $index => $chunk) {
+        foreach ($chunks as $chunk) {
             $prefix .= $chunk;
-            if ($index === 0 && $probeBytes < $maxBytes && strlen($chunk) === $probeBytes) {
+            if (strlen($prefix) === $target && $target < $maxBytes) {
                 try {
-                    // Run consumer code outside native read-error translation.
-                    $readMore = $requiresMore($chunk);
+                    $decision = $requiresMore($prefix);
+                    if (is_int($decision)) {
+                        if ($decision <= $target || $decision > $maxBytes) {
+                            throw new \InvalidArgumentException('Requested prefix must grow within the byte budget.');
+                        }
+                        $target = $decision;
+                    } elseif ($decision) {
+                        $target = $maxBytes;
+                    }
                 } catch (\Throwable $error) {
-                    // Inject the consumer failure so withFile can retain it
-                    // if closing the owned handle fails as well.
+                    // Preserve consumer failure if cleanup fails as well.
                     $chunks->throw($error);
                     throw $error;
                 }
@@ -105,36 +116,6 @@ final class FileReader
         }
 
         return $prefix;
-    }
-
-    /**
-     * Read up to length bytes from a zero-based offset; a positive offset at
-     * or beyond the opened file's reported size returns an empty string.
-     *
-     * @throws FileExceptionInterface
-     * @throws \InvalidArgumentException If the offset or length is negative.
-     */
-    public static function readRange(
-        string $path,
-        int $offset,
-        int $length,
-        FileReadLock $lock = FileReadLock::None,
-    ): string {
-        self::requireNonnegative($offset);
-        self::requireNonnegative($length);
-
-        return self::collect(self::withFile(
-            $path,
-            $lock,
-            static function ($handle, int $size) use ($offset, $length): \Generator {
-                if ($length === 0 || ($offset > 0 && $offset >= $size)) {
-                    return;
-                }
-                yield $offset > 0
-                    ? ResourceStreamReader::readRange($handle, $offset, $length, ResourceStreamReadMode::Consume)
-                    : ResourceStreamReader::readPrefix($handle, $length, ResourceStreamReadMode::Consume);
-            },
-        ));
     }
 
     /**
