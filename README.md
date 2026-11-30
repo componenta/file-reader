@@ -216,3 +216,7 @@ try {
 ## Limits and security
 
 URLs, stream wrappers, paths containing NUL, directories and special files are rejected. The reader verifies file type and checks identity where supported; stale path resolution can trigger invalidation of PHP's realpath cache. These checks are not an authorization boundary and cannot eliminate filesystem races. Without a requested shared lock, the file may change in place during reading. Even with a lock, the reader cannot promise an atomic filesystem snapshot against uncooperative writers. A byte limit is not an absolute memory or execution-time limit. Native platform behavior and available filesystem identity information affect these guarantees.
+
+### Adaptive bounded prefix
+
+`readAdaptivePrefix(string $path, int $probeBytes, int $maxBytes, callable $requiresMore, FileReadLock $lock = FileReadLock::None): string` reads a positive initial prefix within the total budget. Only after a complete probe and when more bytes are allowed, the callback is called once. `true` extends the same prefix; `false` stops. Short probes at EOF and exhausted budgets do not call the callback. Both phases use one opened descriptor and the same lock, if requested. No path is reopened. The callback runs synchronously outside the native error handler and must not acquire a conflicting lock on the file. Callback failures propagate unchanged unless close also fails; both failures are then retained. This does not make concurrent file writes an atomic snapshot. Existing readPrefix behavior is unchanged.

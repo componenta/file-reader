@@ -1,0 +1,114 @@
+<?php
+
+declare(strict_types=1);
+
+use Componenta\Stdlib\Exception\InvalidFileException;
+use Componenta\Stdlib\Exception\ResourceStreamReadException;
+use Componenta\Stdlib\FileReader;
+use Componenta\Stdlib\FileReadLock;
+use PHPUnit\Framework\Assert;
+
+test('adaptive file prefix reads only the selected total extent and closes the file', function (bool $more, FileReadLock $lock): void {
+    $path = tempnam(sys_get_temp_dir(), 'file-prefix-');
+    Assert::assertIsString($path);
+    try {
+        $bytes = "ab\0cdefgh";
+        Assert::assertSame(strlen($bytes), file_put_contents($path, $bytes));
+        $probes = [];
+        $result = FileReader::readAdaptivePrefix($path, 3, 7, static function (string $probe) use (&$probes, $more): bool {
+            $probes[] = $probe;
+            return $more;
+        }, $lock);
+        Assert::assertSame(["ab\0"], $probes);
+        Assert::assertSame($more ? "ab\0cdef" : "ab\0", $result);
+
+        $handle = fopen($path, 'r+b');
+        Assert::assertIsResource($handle);
+        try {
+            Assert::assertTrue(flock($handle, LOCK_EX | LOCK_NB));
+        } finally {
+            fclose($handle);
+        }
+    } finally {
+        unlink($path);
+    }
+})->with([false, true])->with([FileReadLock::None, FileReadLock::Shared]);
+
+test('adaptive file prefix does not invoke its decision at EOF or the budget boundary', function (string $bytes, int $probe, int $budget, string $expected): void {
+    $path = tempnam(sys_get_temp_dir(), 'file-prefix-');
+    Assert::assertIsString($path);
+    try {
+        file_put_contents($path, $bytes);
+        Assert::assertSame($expected, FileReader::readAdaptivePrefix($path, $probe, $budget, static function (): never {
+            throw new LogicException('No further bytes are allowed.');
+        }));
+    } finally {
+        unlink($path);
+    }
+})->with([['', 3, 8, ''], ['ab', 3, 8, 'ab'], ['abcdef', 3, 3, 'abc']]);
+
+test('adaptive file prefix continues on the original descriptor even if its path is replaced', function (): void {
+    if (PHP_OS_FAMILY === 'Windows') {
+        $this->markTestSkipped('Replacing an open file is not generally supported on Windows.');
+    }
+    $path = tempnam(sys_get_temp_dir(), 'file-prefix-');
+    Assert::assertIsString($path);
+    $old = $path . '.old';
+    try {
+        file_put_contents($path, 'original content');
+        $result = FileReader::readAdaptivePrefix($path, 3, 10, static function (string $probe) use ($path, $old): bool {
+            Assert::assertSame('ori', $probe);
+            Assert::assertTrue(rename($path, $old));
+            Assert::assertSame(16, file_put_contents($path, 'replaced content'));
+            return true;
+        });
+        Assert::assertSame('original c', $result);
+        Assert::assertSame('replaced content', file_get_contents($path));
+    } finally {
+        if (is_file($old)) {
+            unlink($old);
+        }
+        if (is_file($path)) {
+            unlink($path);
+        }
+    }
+});
+
+test('adaptive prefix preserves consumer exceptions even when they use reader exception types', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'file-prefix-');
+    Assert::assertIsString($path);
+    try {
+        file_put_contents($path, 'abcdef');
+        $cause = new ResourceStreamReadException('Consumer failed.');
+        try {
+            FileReader::readAdaptivePrefix($path, 3, 6, static function () use ($cause): never { throw $cause; }, FileReadLock::Shared);
+            Assert::fail('Expected original callback exception.');
+        } catch (Throwable $failure) {
+            Assert::assertSame($cause, $failure);
+        }
+
+        $handle = fopen($path, 'r+b');
+        Assert::assertIsResource($handle);
+        try {
+            Assert::assertTrue(flock($handle, LOCK_EX | LOCK_NB));
+        } finally {
+            fclose($handle);
+        }
+    } finally {
+        unlink($path);
+    }
+});
+
+test('adaptive prefix rejects invalid budgets before opening and rejects wrappers', function (): void {
+    $callback = static function (): never { throw new LogicException('Unexpected callback.'); };
+    foreach ([[0, 4], [-1, 4], [4, 3], [1, -1]] as [$probe, $budget]) {
+        try {
+            FileReader::readAdaptivePrefix('php://memory', $probe, $budget, $callback);
+            Assert::fail('Invalid budget accepted.');
+        } catch (InvalidArgumentException $failure) {
+            Assert::assertStringContainsString('Probe size', $failure->getMessage());
+        }
+    }
+    $this->expectException(InvalidFileException::class);
+    FileReader::readAdaptivePrefix('php://memory', 3, 8, $callback);
+});

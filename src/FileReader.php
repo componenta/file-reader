@@ -54,6 +54,58 @@ final class FileReader
     }
 
     /**
+     * Read a probe and, only if requested, extend it up to maxBytes.
+     * The callback runs synchronously at most once after a complete probe,
+     * only when additional bytes are permitted. Both reads use the same
+     * opened file and lock. Do not acquire a conflicting lock in the callback.
+     *
+     * @param callable(string): bool $requiresMore
+     * @throws \InvalidArgumentException If probeBytes is not in [1, maxBytes].
+     * @throws FileExceptionInterface
+     */
+    public static function readAdaptivePrefix(
+        string $path,
+        int $probeBytes,
+        int $maxBytes,
+        callable $requiresMore,
+        FileReadLock $lock = FileReadLock::None,
+    ): string {
+        if ($probeBytes < 1 || $probeBytes > $maxBytes) {
+            throw new \InvalidArgumentException('Probe size must be positive and no greater than the prefix budget.');
+        }
+
+        $readMore = false;
+        $chunks = self::withFile(
+            $path,
+            $lock,
+            static function ($handle, int $size) use ($probeBytes, $maxBytes, &$readMore): \Generator {
+                yield ResourceStreamReader::readPrefix($handle, $probeBytes, ResourceStreamReadMode::Consume);
+                if ($readMore) {
+                    yield ResourceStreamReader::readPrefix($handle, $maxBytes - $probeBytes, ResourceStreamReadMode::Consume);
+                }
+            },
+        );
+
+        $prefix = '';
+        foreach ($chunks as $index => $chunk) {
+            $prefix .= $chunk;
+            if ($index === 0 && $probeBytes < $maxBytes && strlen($chunk) === $probeBytes) {
+                try {
+                    // Run consumer code outside native read-error translation.
+                    $readMore = $requiresMore($chunk);
+                } catch (\Throwable $error) {
+                    // Inject the consumer failure so withFile can retain it
+                    // if closing the owned handle fails as well.
+                    $chunks->throw($error);
+                    throw $error;
+                }
+            }
+        }
+
+        return $prefix;
+    }
+
+    /**
      * Read up to length bytes from a zero-based offset; a positive offset at
      * or beyond the opened file's reported size returns an empty string.
      *
