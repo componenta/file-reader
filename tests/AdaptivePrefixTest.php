@@ -112,3 +112,27 @@ test('adaptive prefix rejects invalid budgets before opening and rejects wrapper
     $this->expectException(InvalidFileException::class);
     FileReader::readAdaptivePrefix('php://memory', 3, 8, $callback);
 });
+
+test('adaptive native reads preserve the boundary, descriptor and combined failures', function (string $scenario): void {
+    if (!function_exists('proc_open')) {
+        $this->markTestSkipped('Subprocess support is required.');
+    }
+    $path = tempnam(sys_get_temp_dir(), 'file-prefix-');
+    Assert::assertIsString($path);
+    try {
+        file_put_contents($path, str_repeat('x', 100));
+        $process = proc_open([PHP_BINARY, __DIR__ . '/fixtures/adaptive-native.php', $path, $scenario],
+            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        Assert::assertIsResource($process);
+        fclose($pipes[0]);
+        $out = stream_get_contents($pipes[1]);
+        $err = stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        Assert::assertSame(0, proc_close($process), (string) $err);
+        Assert::assertSame('', $err);
+        Assert::assertSame("Adaptive native contract verified.\n", $out);
+    } finally {
+        unlink($path);
+    }
+})->with(['stop', 'extend', 'read', 'close']);
