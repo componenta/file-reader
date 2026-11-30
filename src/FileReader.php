@@ -119,6 +119,36 @@ final class FileReader
     }
 
     /**
+     * Read up to length bytes from a zero-based offset; a positive offset at
+     * or beyond the opened file's reported size returns an empty string.
+     *
+     * @throws FileExceptionInterface
+     * @throws \InvalidArgumentException If the offset or length is negative.
+     */
+    public static function readRange(
+        string $path,
+        int $offset,
+        int $length,
+        FileReadLock $lock = FileReadLock::None,
+    ): string {
+        self::requireNonnegative($offset);
+        self::requireNonnegative($length);
+
+        return self::collect(self::withFile(
+            $path,
+            $lock,
+            static function ($handle, int $size) use ($offset, $length): \Generator {
+                if ($length === 0 || ($offset > 0 && $offset >= $size)) {
+                    return;
+                }
+                yield $offset > 0
+                    ? ResourceStreamReader::readRange($handle, $offset, $length, ResourceStreamReadMode::Consume)
+                    : ResourceStreamReader::readPrefix($handle, $length, ResourceStreamReadMode::Consume);
+            },
+        ));
+    }
+
+    /**
      * Read at most length bytes ending at the opened file's reported size.
      * Concurrent changes are not an atomic snapshot.
      *
