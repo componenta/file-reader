@@ -80,6 +80,8 @@ final class FileReader
             $lock,
             static function ($handle, int $size) use ($probeBytes, $maxBytes, &$readMore): \Generator {
                 yield ResourceStreamReader::readPrefix($handle, $probeBytes, ResourceStreamReadMode::Consume);
+                // The caller can change this captured flag while the yield is suspended.
+                /** @var bool $readMore */
                 if ($readMore) {
                     yield ResourceStreamReader::readPrefix($handle, $maxBytes - $probeBytes, ResourceStreamReadMode::Consume);
                 }
