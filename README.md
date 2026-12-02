@@ -2,7 +2,7 @@
 
 [Русский](README.ru.md)
 
-Read local regular files completely, by range, by prefix, by tail, or lazily as chunks and lines. Supports explicit byte limits without runtime package dependencies.
+Read local regular files completely, by range, by prefix, by tail, or lazily as chunks and lines. Supports explicit byte limits.
 
 ## Installation
 
@@ -10,7 +10,7 @@ Read local regular files completely, by range, by prefix, by tail, or lazily as 
 composer require componenta/file-reader:^1.0
 ```
 
-Requires PHP 8.4 or later (within PHP 8.x). No runtime package dependencies.
+Requires PHP 8.4 or later (within PHP 8.x) and the bounded stream reader `componenta/resource-stream-reader:^1.0`.
 
 ## Quick start
 
