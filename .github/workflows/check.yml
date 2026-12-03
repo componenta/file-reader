@@ -25,7 +25,8 @@ jobs:
           tools: composer:v2
       - run: composer validate --strict
       - run: composer config repositories.resource-reader vcs https://github.com/componenta/resource-stream-reader
-      - run: composer require 'componenta/resource-stream-reader:dev-main' --no-update --no-interaction
+      # Audit branch: exercise the selected reader candidate, not an older main snapshot.
+      - run: composer require 'componenta/resource-stream-reader:dev-audit/verified-2026-12-02' --no-update --no-interaction
       - run: composer install --no-interaction --prefer-dist
       - name: PHP syntax
         shell: bash
