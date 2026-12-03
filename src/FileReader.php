@@ -295,7 +295,8 @@ final class FileReader
             try {
                 [$resolved, $device, $inode] = self::resolve($path);
                 // Nonblocking open on POSIX avoids blocking on a substituted FIFO.
-                $handle = fopen($resolved, PHP_OS_FAMILY === 'Windows' ? 'rb' : 'rbn');
+                // Close on exec so a child process cannot inherit the descriptor or lock.
+                $handle = fopen($resolved, PHP_OS_FAMILY === 'Windows' ? 'rb' : 'rbne');
                 if ($handle === false) {
                     throw new FileReadException('Unable to open file.');
                 }
