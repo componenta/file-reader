@@ -15,6 +15,7 @@ use Componenta\Stdlib\Exception\InvalidFileException;
 use Componenta\Stdlib\Exception\ResourceStreamReadException;
 use Componenta\Stdlib\Exception\ResourceStreamReadSizeLimitException;
 use Componenta\Stdlib\Exception\ResourceStreamReadLineSizeLimitException;
+use Componenta\Stdlib\Internal\FileReadExtent;
 
 final class FileReader
 {
@@ -144,7 +145,7 @@ final class FileReader
             $lock,
             static function ($handle, int $size) use ($offset, $length): \Generator {
                 // On narrow integers a wrapped stat size is not a reliable EOF bound.
-                if ($length === 0 || (PHP_INT_SIZE > 4 && $size >= 0 && $offset > 0 && $offset >= $size)) {
+                if (FileReadExtent::rangeIsEmpty($size, $offset, $length, PHP_INT_SIZE)) {
                     return;
                 }
                 yield $offset > 0
@@ -172,33 +173,7 @@ final class FileReader
             $path,
             $lock,
             static function ($handle, int $size) use ($length): \Generator {
-                if ($length === 0) {
-                    return;
-                }
-                if ($size < 0) {
-                    throw new FileReadException('File length cannot be represented.');
-                }
-                // A wrapped stat size can also be nonnegative on 32-bit PHP.
-                // Verify its last byte and EOF before treating it as the end.
-                $verifySize = PHP_INT_SIZE === 4;
-                if ($verifySize) {
-                    $boundary = ResourceStreamReader::readRange(
-                        $handle,
-                        max(0, $size - 1),
-                        $size === 0 ? 1 : 2,
-                        ResourceStreamReadMode::Consume,
-                    );
-                    if (strlen($boundary) !== ($size === 0 ? 0 : 1)) {
-                        throw new FileReadException('Unable to verify reported file length.');
-                    }
-                }
-                $length = min($size, $length);
-                if ($length === 0) {
-                    return;
-                }
-                yield $verifySize || $size > $length
-                    ? ResourceStreamReader::readRange($handle, $size - $length, $length, ResourceStreamReadMode::Consume)
-                    : ResourceStreamReader::readPrefix($handle, $length, ResourceStreamReadMode::Consume);
+                yield FileReadExtent::readTail($handle, $size, $length, PHP_INT_SIZE);
             },
         ));
     }
