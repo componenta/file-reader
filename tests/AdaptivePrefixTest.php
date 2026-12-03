@@ -205,3 +205,36 @@ test('adaptive file prefix does not call the consumer for an incomplete later ex
         unlink($path);
     }
 });
+
+
+test('adaptive file prefix rejects invalid callback types without leaking its lock', function (mixed $decision): void {
+    $path = tempnam(sys_get_temp_dir(), 'file-prefix-type-');
+    Assert::assertIsString($path);
+    try {
+        Assert::assertSame(10, file_put_contents($path, 'abcdefghij'));
+        try {
+            FileReader::readAdaptivePrefix($path, 2, 6, static fn (): mixed => $decision, FileReadLock::Shared);
+            Assert::fail('An invalid callback result was accepted.');
+        } catch (InvalidArgumentException $failure) {
+            Assert::assertSame('Prefix decision must be a boolean or integer.', $failure->getMessage());
+        }
+
+        $handle = fopen($path, 'r+b');
+        Assert::assertIsResource($handle);
+        try {
+            Assert::assertTrue(flock($handle, LOCK_EX | LOCK_NB));
+        } finally {
+            fclose($handle);
+        }
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'null' => [null],
+    'empty string' => [''],
+    'numeric string' => ['3'],
+    'float' => [3.0],
+    'empty array' => [[]],
+    'nonempty array' => [[1]],
+    'object' => [new stdClass()],
+]);
