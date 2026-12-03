@@ -66,7 +66,7 @@ Reads at most the requested number of bytes from the beginning. A longer file is
 
 `readRange(string $path, int $offset, int $length, FileReadLock $lock = FileReadLock::None): string`
 
-Reads a binary range from the given byte offset, without loading the preceding bytes. A positive offset at or beyond the opened file's reported size returns an empty string.
+Reads a binary range from the given byte offset, without loading the preceding bytes. On 64-bit PHP with a nonnegative reported size, a positive offset at or beyond the opened file's reported size returns an empty string. On narrow integer platforms or when the reported size is negative, an absolute read determines EOF rather than trusting a potentially wrapped size.
 
 | Argument | Description |
 | --- | --- |
@@ -83,7 +83,7 @@ Reads a binary range from the given byte offset, without loading the preceding b
 
 `readTail(string $path, int $length, FileReadLock $lock = FileReadLock::None): string`
 
-Reads the last requested bytes based on the opened file's reported size. If the file is shorter, reads its available contents. Concurrent changes may affect the result; pseudo-files reporting zero size yield an empty tail.
+Reads the last requested bytes based on the opened file's reported size. If the file is shorter, reads its available contents. Concurrent changes may affect the result; on 64-bit PHP pseudo-files reporting zero size yield an empty tail. A negative reported size is rejected for a nonzero tail. On 32-bit PHP, the reported boundary must also be verified by reading its last byte (when nonempty) and checking for EOF; a mismatch fails rather than returning bytes from a false end.
 
 | Argument | Description |
 | --- | --- |

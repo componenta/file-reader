@@ -124,7 +124,8 @@ final class FileReader
 
     /**
      * Read up to length bytes from a zero-based offset; a positive offset at
-     * or beyond the opened file's reported size returns an empty string.
+     * or beyond the opened file's reported size returns an empty string on
+     * 64-bit PHP when the size is representable. Otherwise read the absolute offset.
      *
      * @throws FileExceptionInterface
      * @throws \InvalidArgumentException If the offset or length is negative.
@@ -142,7 +143,8 @@ final class FileReader
             $path,
             $lock,
             static function ($handle, int $size) use ($offset, $length): \Generator {
-                if ($length === 0 || ($offset > 0 && $offset >= $size)) {
+                // On narrow integers a wrapped stat size is not a reliable EOF bound.
+                if ($length === 0 || (PHP_INT_SIZE > 4 && $size >= 0 && $offset > 0 && $offset >= $size)) {
                     return;
                 }
                 yield $offset > 0
@@ -170,11 +172,31 @@ final class FileReader
             $path,
             $lock,
             static function ($handle, int $size) use ($length): \Generator {
+                if ($length === 0) {
+                    return;
+                }
+                if ($size < 0) {
+                    throw new FileReadException('File length cannot be represented.');
+                }
+                // A wrapped stat size can also be nonnegative on 32-bit PHP.
+                // Verify its last byte and EOF before treating it as the end.
+                $verifySize = PHP_INT_SIZE === 4;
+                if ($verifySize) {
+                    $boundary = ResourceStreamReader::readRange(
+                        $handle,
+                        max(0, $size - 1),
+                        $size === 0 ? 1 : 2,
+                        ResourceStreamReadMode::Consume,
+                    );
+                    if (strlen($boundary) !== ($size === 0 ? 0 : 1)) {
+                        throw new FileReadException('Unable to verify reported file length.');
+                    }
+                }
                 $length = min($size, $length);
                 if ($length === 0) {
                     return;
                 }
-                yield $size > $length
+                yield $verifySize || $size > $length
                     ? ResourceStreamReader::readRange($handle, $size - $length, $length, ResourceStreamReadMode::Consume)
                     : ResourceStreamReader::readPrefix($handle, $length, ResourceStreamReadMode::Consume);
             },
@@ -353,7 +375,7 @@ final class FileReader
      * Called inside the native warning scope of withFile().
      *
      * @param resource $handle
-     * @return non-negative-int
+     * @return int The reported size, which may be negative on narrow integers.
      * @throws FileExceptionInterface
      */
     private static function inspect($handle, int $device, int $inode): int
@@ -369,7 +391,7 @@ final class FileReader
             throw new FileReadException('File changed during opening.');
         }
 
-        return max(0, $stat['size']);
+        return $stat['size'];
     }
 
     /**
