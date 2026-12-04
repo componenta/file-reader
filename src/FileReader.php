@@ -363,6 +363,17 @@ final class FileReader
         if (($stat['mode'] & 0170000) !== 0100000) {
             throw new InvalidFileException('Source is not a regular file.');
         }
+        if ($stat['ino'] === 0) {
+            // A native metadata fallback can temporarily omit the identifier.
+            // Reinspect this same descriptor; never infer its identity from a name.
+            $stat = fstat($handle);
+            if ($stat === false || $stat['ino'] === 0) {
+                throw new FileReadException('Cannot establish opened file identity.');
+            }
+            if (($stat['mode'] & 0170000) !== 0100000) {
+                throw new InvalidFileException('Source is not a regular file.');
+            }
+        }
         if ($stat['dev'] !== $device || $stat['ino'] !== $inode) {
             throw new FileReadException('File changed during opening.');
         }
@@ -453,12 +464,23 @@ final class FileReader
             throw new InvalidFileException('Source is not a regular file.');
         }
 
+        if ($stat['ino'] === 0) {
+            // Do not mistake two missing file identifiers for equality.
+            clearstatcache(true);
+            try {
+                $stat = stat($path);
+                if ($stat === false || $stat['ino'] === 0) {
+                    throw new FileUnavailableException('Cannot establish source file identity.');
+                }
+            } catch (\ErrorException|\ValueError $error) {
+                throw new FileUnavailableException('Cannot establish source file identity.', previous: $error);
+            }
+            if (($stat['mode'] & 0170000) !== 0100000) {
+                throw new InvalidFileException('Source is not a regular file.');
+            }
+        }
         $device = $stat['dev'];
         $inode = $stat['ino'];
-        if ($inode === 0) {
-            // Some filesystems do not provide useful inode identifiers.
-            clearstatcache(true);
-        }
 
         try {
             $resolved = self::resolveMatchingPath($path, $device, $inode);

@@ -215,7 +215,7 @@ try {
 
 ## Limits and security
 
-URLs, stream wrappers, paths containing NUL, directories and special files are rejected. The reader verifies file type and checks identity where supported; stale path resolution can trigger invalidation of PHP's realpath cache. These checks are not an authorization boundary and cannot eliminate filesystem races. Without a requested shared lock, the file may change in place during reading. Even with a lock, the reader cannot promise an atomic filesystem snapshot against uncooperative writers. A byte limit is not an absolute memory or execution-time limit. Native platform behavior and available filesystem identity information affect these guarantees.
+URLs, stream wrappers, paths containing NUL, directories and special files are rejected. The reader verifies file type and requires a usable native device/inode identity. A zero inode is retried once on the requested path or the same opened descriptor; a still-unavailable identifier fails before reading. This can reject filesystems without reliable file identity (including some truncated identifiers on narrow PHP builds); stale path resolution can trigger invalidation of PHP's realpath cache. These checks are not an authorization boundary and cannot eliminate filesystem races. Without a requested shared lock, the file may change in place during reading. Even with a lock, the reader cannot promise an atomic filesystem snapshot against uncooperative writers. A byte limit is not an absolute memory or execution-time limit. Native platform behavior and available filesystem identity information affect these guarantees.
 
 ### Adaptive bounded prefix
 
