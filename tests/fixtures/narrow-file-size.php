@@ -58,6 +58,35 @@ namespace {
         }
     }
 
+    // With unreliable size metadata, lazy consumers may see complete items
+    // before a later actual-byte limit failure. Never deliver excess bytes.
+    $GLOBALS['reportedSize'] = 2;
+    $delivered = [];
+    try {
+        foreach (FileReader::readChunks($path, 2, maxBytes: 3) as $chunk) {
+            $delivered[] = $chunk;
+        }
+        throw new LogicException('Lazy chunks bypassed the actual-byte limit.');
+    } catch (FileSizeLimitException) {
+        if ($delivered !== ['ab']) {
+            throw new LogicException('Unexpected chunks at an unreliable size boundary.');
+        }
+    }
+
+    file_put_contents($path, "a\nb\nc\n");
+    $delivered = [];
+    try {
+        foreach (FileReader::readLines($path, maxBytes: 4) as $line) {
+            $delivered[] = $line;
+        }
+        throw new LogicException('Lazy lines bypassed the actual-byte limit.');
+    } catch (FileSizeLimitException) {
+        if ($delivered !== ["a\n", "b\n"]) {
+            throw new LogicException('Unexpected lines at an unreliable size boundary.');
+        }
+    }
+
+    file_put_contents($path, $bytes);
     $GLOBALS['reportedSize'] = strlen($bytes);
     if (FileReader::readTail($path, 3) !== substr($bytes, -3)
         || FileReader::readTail($path, 10) !== $bytes
