@@ -1,0 +1,5 @@
+# Stream I/O integration
+
+Baseline `b96dba6e070b05315bf38f662f4a7d0869673474`. PHP-only reader candidate [`a3ff3b71789b54d878e3a8068f9ef44a99bc5d39`](https://github.com/componenta/resource-stream-reader/commit/a3ff3b71789b54d878e3a8068f9ef44a99bc5d39). Its [native CI](https://github.com/componenta/resource-stream-reader/actions/runs/48872636383) passed all four PHP/OS jobs; Linux PHP 8.5: 46 tests / 172 assertions, PHPStan MAX, 92.7% line coverage, 275/284 mutations detected (96.83%).
+
+FileReadExtent now delegates the narrow-integer end verification predicate to the same StreamReadOperations used by native and PSR readers. It retains the existing no-op zero-length handling, file-specific range fast path, seek behavior and FileReadException on a false claimed end. FileReader still owns the file resource, identity checks, file locks and close failure contract. All existing tests and thresholds are retained. The dependency is a stable-version candidate path package only during CI; no release is authorized. Native 32-bit sparse file and co-installation integration, and comparative performance checks are still required.
