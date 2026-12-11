@@ -6,7 +6,7 @@ namespace Componenta\Stdlib\Internal;
 
 use Componenta\Stdlib\Exception\FileReadException;
 use Componenta\Stdlib\ResourceStreamReader;
-use Componenta\Stdlib\ResourceStreamReadMode;
+use Componenta\Stdlib\StreamReadMode;
 use Componenta\Stdlib\StreamReadOperations;
 
 /** @internal Resolve size-sensitive reads without trusting narrow stat integers. */
@@ -35,7 +35,7 @@ final class FileReadExtent
             if (!StreamReadOperations::matchesEnd(
                 $size,
                 static fn (int $offset, int $count): string => ResourceStreamReader::readRange(
-                    $handle, $offset, $count, ResourceStreamReadMode::Consume,
+                    $handle, $offset, $count, StreamReadMode::Consume,
                 ),
             )) {
                 throw new FileReadException('Unable to verify reported file length.');
@@ -46,7 +46,7 @@ final class FileReadExtent
             return '';
         }
         return $verifySize || $size > $length
-            ? ResourceStreamReader::readRange($handle, $size - $length, $length, ResourceStreamReadMode::Consume)
-            : ResourceStreamReader::readPrefix($handle, $length, ResourceStreamReadMode::Consume);
+            ? ResourceStreamReader::readRange($handle, $size - $length, $length, StreamReadMode::Consume)
+            : ResourceStreamReader::readPrefix($handle, $length, StreamReadMode::Consume);
     }
 }

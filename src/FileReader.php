@@ -84,7 +84,7 @@ final class FileReader
                 $read = 0;
                 while ($read < $target) {
                     $end = $target;
-                    $chunk = ResourceStreamReader::readPrefix($handle, $end - $read, ResourceStreamReadMode::Consume);
+                    $chunk = ResourceStreamReader::readPrefix($handle, $end - $read, StreamReadMode::Consume);
                     $read += strlen($chunk);
                     yield $chunk;
                     if ($read < $end) {
@@ -149,8 +149,8 @@ final class FileReader
                     return;
                 }
                 yield $offset > 0
-                    ? ResourceStreamReader::readRange($handle, $offset, $length, ResourceStreamReadMode::Consume)
-                    : ResourceStreamReader::readPrefix($handle, $length, ResourceStreamReadMode::Consume);
+                    ? ResourceStreamReader::readRange($handle, $offset, $length, StreamReadMode::Consume)
+                    : ResourceStreamReader::readPrefix($handle, $length, StreamReadMode::Consume);
             },
         ));
     }
@@ -203,7 +203,7 @@ final class FileReader
             $lock,
             static function ($handle, int $size) use ($chunkSize, $maxBytes): \Generator {
                 self::checkSize($size, $maxBytes);
-                return ResourceStreamReader::readChunks($handle, $chunkSize, $maxBytes, ResourceStreamReadMode::Consume, readAhead: true);
+                return ResourceStreamReader::readChunks($handle, $chunkSize, $maxBytes, StreamReadMode::Consume, readAhead: true);
             },
         );
     }
@@ -231,7 +231,7 @@ final class FileReader
             $lock,
             static function ($handle, int $size) use ($maxBytes, $maxLineBytes): \Generator {
                 self::checkSize($size, $maxBytes);
-                return ResourceStreamReader::readLines($handle, $maxBytes, $maxLineBytes, ResourceStreamReadMode::Consume);
+                return ResourceStreamReader::readLines($handle, $maxBytes, $maxLineBytes, StreamReadMode::Consume);
             },
         );
     }
