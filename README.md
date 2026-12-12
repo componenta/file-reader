@@ -7,10 +7,10 @@ Read local regular files completely, by range, by prefix, by tail, or lazily as 
 ## Installation
 
 ```sh
-composer require componenta/file-reader:^1.0
+composer require componenta/file-reader:^1.1
 ```
 
-Requires PHP 8.4 or later (within PHP 8.x) and the bounded stream reader `componenta/resource-stream-reader:^1.0`.
+Requires PHP 8.4 or later (within PHP 8.x) and the bounded stream reader `componenta/resource-stream-reader:^2.0`.
 
 ## Quick start
 

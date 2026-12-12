@@ -7,10 +7,10 @@
 ## Установка
 
 ```sh
-composer require componenta/file-reader:^1.0
+composer require componenta/file-reader:^1.1
 ```
 
-Требуются PHP 8.4 или новее в пределах PHP 8.x и пакет чтения потоков с ограничением размера `componenta/resource-stream-reader:^1.0`.
+Требуются PHP 8.4 или новее в пределах PHP 8.x и пакет чтения потоков с ограничением размера `componenta/resource-stream-reader:^2.0`.
 
 ## Быстрый старт
 
