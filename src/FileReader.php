@@ -37,7 +37,7 @@ final class FileReader
         ?int $maxBytes = null,
         FileReadLock $lock = FileReadLock::None,
     ): string {
-        return self::collect(self::readChunks($path, maxBytes: $maxBytes, lock: $lock));
+        return StreamReadOperations::collect(self::readChunks($path, maxBytes: $maxBytes, lock: $lock));
     }
 
     /**
@@ -72,18 +72,16 @@ final class FileReader
         callable $requiresMore,
         FileReadLock $lock = FileReadLock::None,
     ): string {
-        if ($probeBytes < 1 || $probeBytes > $maxBytes) {
-            throw new \InvalidArgumentException('Probe size must be positive and no greater than the prefix budget.');
-        }
+        StreamReadOperations::requireValidProbeSize($probeBytes, $maxBytes);
 
-        $target = $probeBytes;
+        $targetBytes = $probeBytes;
         $chunks = self::withFile(
             $path,
             $lock,
-            static function ($handle, int $size) use (&$target): \Generator {
+            static function ($handle, int $size) use (&$targetBytes): \Generator {
                 $read = 0;
-                while ($read < $target) {
-                    $end = $target;
+                while ($read < $targetBytes) {
+                    $end = $targetBytes;
                     $chunk = ResourceStreamReader::readPrefix($handle, $end - $read, StreamReadMode::Consume);
                     $read += strlen($chunk);
                     yield $chunk;
@@ -94,33 +92,7 @@ final class FileReader
             },
         );
 
-        $prefix = '';
-        foreach ($chunks as $chunk) {
-            $prefix .= $chunk;
-            if (strlen($prefix) === $target && $target < $maxBytes) {
-                try {
-                    // PHPDoc callback return types are not enforced at runtime.
-                    /** @var mixed $decision */
-                    $decision = $requiresMore($prefix);
-                    if (is_int($decision)) {
-                        if ($decision <= $target || $decision > $maxBytes) {
-                            throw new \InvalidArgumentException('Requested prefix must grow within the byte budget.');
-                        }
-                        $target = $decision;
-                    } elseif ($decision === true) {
-                        $target = $maxBytes;
-                    } elseif ($decision !== false) {
-                        throw new \InvalidArgumentException('Prefix decision must be a boolean or integer.');
-                    }
-                } catch (\Throwable $error) {
-                    // Preserve consumer failure if cleanup fails as well.
-                    $chunks->throw($error);
-                    throw $error;
-                }
-            }
-        }
-
-        return $prefix;
+        return StreamReadOperations::collectAdaptivePrefix($chunks, $targetBytes, $maxBytes, $requiresMore);
     }
 
     /**
@@ -137,10 +109,10 @@ final class FileReader
         int $length,
         FileReadLock $lock = FileReadLock::None,
     ): string {
-        self::requireNonnegative($offset);
-        self::requireNonnegative($length);
+        StreamReadOperations::requireNonnegative($offset);
+        StreamReadOperations::requireNonnegative($length);
 
-        return self::collect(self::withFile(
+        return StreamReadOperations::collect(self::withFile(
             $path,
             $lock,
             static function ($handle, int $size) use ($offset, $length): \Generator {
@@ -167,9 +139,9 @@ final class FileReader
         int $length,
         FileReadLock $lock = FileReadLock::None,
     ): string {
-        self::requireNonnegative($length);
+        StreamReadOperations::requireNonnegative($length);
 
-        return self::collect(self::withFile(
+        return StreamReadOperations::collect(self::withFile(
             $path,
             $lock,
             static function ($handle, int $size) use ($length): \Generator {
@@ -196,7 +168,7 @@ final class FileReader
         if ($chunkSize < 1) {
             throw new \InvalidArgumentException('The chunk size must be positive.');
         }
-        self::requireNonnegative($maxBytes);
+        StreamReadOperations::requireNonnegative($maxBytes);
 
         return self::withFile(
             $path,
@@ -223,8 +195,8 @@ final class FileReader
         ?int $maxLineBytes = null,
         FileReadLock $lock = FileReadLock::None,
     ): \Generator {
-        self::requireNonnegative($maxBytes);
-        self::requireNonnegative($maxLineBytes);
+        StreamReadOperations::requireNonnegative($maxBytes);
+        StreamReadOperations::requireNonnegative($maxLineBytes);
 
         return self::withFile(
             $path,
@@ -236,30 +208,12 @@ final class FileReader
         );
     }
 
-    /** @throws \InvalidArgumentException */
-    private static function requireNonnegative(?int $value): void
-    {
-        if ($value !== null && $value < 0) {
-            throw new \InvalidArgumentException('Byte counts and offsets must be nonnegative.');
-        }
-    }
-
     /** @throws FileSizeLimitException */
     private static function checkSize(int $size, ?int $maxBytes): void
     {
         if ($maxBytes !== null && $size > $maxBytes) {
             throw new FileSizeLimitException($maxBytes);
         }
-    }
-
-    /** @param iterable<int, string> $chunks */
-    private static function collect(iterable $chunks): string
-    {
-        $content = '';
-        foreach ($chunks as $chunk) {
-            $content .= $chunk;
-        }
-        return $content;
     }
 
     /**
