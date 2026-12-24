@@ -138,6 +138,22 @@ test('adaptive native reads preserve the boundary, descriptor and combined failu
 })->with(['stop', 'extend', 'read', 'close']);
 
 
+test('adaptive file prefix keeps the original bytes when the callback modifies its argument', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'file-prefix-');
+    Assert::assertIsString($path);
+    try {
+        Assert::assertSame(6, file_put_contents($path, 'abcdef'));
+        $result = FileReader::readAdaptivePrefix($path, 2, 4, static function (string &$probe): bool {
+            $probe = 'changed';
+            return true;
+        });
+
+        Assert::assertSame('abcd', $result);
+    } finally {
+        unlink($path);
+    }
+});
+
 test('adaptive file prefix supports multiple exact extents on a single descriptor', function (): void {
     $path = tempnam(sys_get_temp_dir(), 'file-prefix-stages-');
     Assert::assertIsString($path);

@@ -8,7 +8,7 @@
         "php": "^8.4"
     },
     "require-dev": {
-        "pestphp/pest": "^4.0",
+        "pestphp/pest": "^4.0 || ^5.5",
         "phpbench/phpbench": "^1.7",
         "phpstan/phpstan": "^2.1"
     },
@@ -39,7 +39,8 @@
     },
     "extra": {
         "branch-alias": {
-            "dev-main": "1.1.x-dev"
+            "dev-main": "1.1.x-dev",
+            "dev-dev": "1.1.x-dev"
         }
     }
 }
