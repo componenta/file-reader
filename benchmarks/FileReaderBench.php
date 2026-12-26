@@ -7,6 +7,8 @@ namespace Componenta\Stdlib\Benchmarks;
 use Componenta\Stdlib\FileReader;
 use Componenta\Stdlib\FileReadLock;
 use PhpBench\Attributes as Bench;
+use RuntimeException;
+use Throwable;
 
 #[Bench\Revs(100)]
 #[Bench\Iterations(5)]
@@ -20,11 +22,41 @@ final class FileReaderBench
 
     public function setUp(): void
     {
-        $this->small = $this->fixture(1024);
-        $this->large = $this->fixture(1048576);
-        $this->lines = $this->fixture(1048576);
-        if (file_put_contents($this->lines, str_repeat(str_repeat('a', 1023) . "\n", 1024)) !== 1048576) {
-            throw new \RuntimeException('Cannot write line fixture.');
+        $small = str_repeat('a', 1024);
+        $large = str_repeat('a', 1048576);
+        $line = str_repeat('a', 1023) . "\n";
+        $fixtures = [];
+        try {
+            $fixtures[] = $this->small = $this->fixture($small);
+            $fixtures[] = $this->large = $this->fixture($large);
+            $fixtures[] = $this->lines = $this->fixture(str_repeat($line, 1024));
+
+            self::verify('small read', FileReader::read($this->small, 1024), $small);
+            self::verify('shared read', FileReader::read($this->small, 1024, FileReadLock::Shared), $small);
+            self::verify('nonblocking shared read', FileReader::read($this->small, 1024, FileReadLock::SharedNonBlocking), $small);
+            self::verify('large read', FileReader::read($this->large, 1048576), $large);
+            self::verify('prefix', FileReader::readPrefix($this->large, 8192), substr($large, 0, 8192));
+            self::verify('maximum limit', FileReader::read($this->small, PHP_INT_MAX), $small);
+            self::verify('unlimited read', FileReader::read($this->large), $large);
+            self::verify('range', FileReader::readRange($this->large, 500000, 8192), substr($large, 500000, 8192));
+            self::verify('tail', FileReader::readTail($this->large, 8192), substr($large, -8192));
+            self::verify('chunks', iterator_to_array(FileReader::readChunks($this->large), false), str_split($large, 65536));
+            self::verify('small chunks', iterator_to_array(FileReader::readChunks($this->large, 1024), false), str_split($large, 1024));
+            self::verify('byte chunks', iterator_to_array(FileReader::readChunks($this->small, 1), false), str_split($small));
+            self::verify('odd chunks', iterator_to_array(FileReader::readChunks($this->large, 8191), false), str_split($large, 8191));
+            self::verify('lines', iterator_to_array(FileReader::readLines($this->lines, maxLineBytes: 1024), false), array_fill(0, 1024, $line));
+        } catch (Throwable $failure) {
+            foreach ($fixtures as $path) {
+                unlink($path);
+            }
+            throw $failure;
+        }
+    }
+
+    private static function verify(string $subject, string|array $actual, string|array $expected): void
+    {
+        if ($actual !== $expected) {
+            throw new RuntimeException("Unexpected file bytes after $subject.");
         }
     }
 
@@ -35,15 +67,15 @@ final class FileReaderBench
         unlink($this->lines);
     }
 
-    private function fixture(int $size): string
+    private function fixture(string $content): string
     {
         $path = tempnam(sys_get_temp_dir(), 'file-reader-bench-');
         if ($path === false) {
-            throw new \RuntimeException('Cannot create fixture.');
+            throw new RuntimeException('Cannot create fixture.');
         }
-        if (file_put_contents($path, str_repeat('a', $size)) !== $size) {
+        if (file_put_contents($path, $content) !== strlen($content)) {
             unlink($path);
-            throw new \RuntimeException('Cannot write fixture.');
+            throw new RuntimeException('Cannot write fixture.');
         }
         return $path;
     }
