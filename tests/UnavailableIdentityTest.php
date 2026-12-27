@@ -40,10 +40,25 @@ namespace Componenta\Stdlib\Tests {
                 Assert::assertInstanceOf($expected, $actual);
                 Assert::assertNull($bytes);
                 Assert::assertCount(str_starts_with($scenario, 'named-') ? 0 : 1, IdentityFault::$opened);
+                $message = match ($scenario) {
+                    'named-special', 'opened-special' => 'Source is not a regular file.',
+                    'named-missing', 'named-gone', 'named-warning' => 'Cannot establish source file identity.',
+                    'opened-device-changed', 'opened-inode-changed' => 'File changed during opening.',
+                    default => 'Cannot establish opened file identity.',
+                };
+                Assert::assertSame($message, $actual->getMessage());
+                Assert::assertSame(0, $actual->getCode());
+                if ($scenario === 'named-warning') {
+                    $previous = $actual->getPrevious();
+                    Assert::assertInstanceOf(\ErrorException::class, $previous);
+                    Assert::assertSame('Metadata inspection warning.', $previous->getMessage());
+                } else {
+                    Assert::assertNull($actual->getPrevious());
+                }
             }
             if (str_starts_with($scenario, 'named-')) {
                 Assert::assertGreaterThanOrEqual(2, IdentityFault::$named);
-            } else {
+            } elseif (!str_ends_with($scenario, '-changed')) {
                 Assert::assertGreaterThanOrEqual(2, IdentityFault::$openedStats);
             }
             foreach (IdentityFault::$opened as $handle) {
@@ -66,6 +81,7 @@ namespace Componenta\Stdlib\Tests {
             IdentityFault::$opened = [];
             unlink($path);
         }
-    })->with(['named-missing', 'named-transient', 'named-gone', 'named-special',
-        'opened-missing', 'opened-transient', 'opened-gone', 'opened-special']);
+    })->with(['named-missing', 'named-transient', 'named-gone', 'named-special', 'named-warning',
+        'opened-missing', 'opened-transient', 'opened-gone', 'opened-special',
+        'opened-device-changed', 'opened-inode-changed']);
 }

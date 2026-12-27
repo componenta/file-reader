@@ -4,6 +4,15 @@ declare(strict_types=1);
 
 namespace Componenta\Stdlib;
 
+use function clearstatcache;
+use function function_exists;
+use function is_resource;
+use function realpath;
+use function restore_error_handler;
+use function set_error_handler;
+use function str_contains;
+use function strncasecmp;
+
 use Componenta\Stdlib\Exception\FileExceptionInterface;
 use Componenta\Stdlib\Exception\FileCloseException;
 use Componenta\Stdlib\Exception\FileLineSizeLimitException;
@@ -257,7 +266,7 @@ final class FileReader
 
                 $size = self::inspect($handle, $device, $inode);
                 if ($lock !== FileReadLock::None) {
-                    self::acquireLock($handle, $lock);
+                    self::acquireLock($handle, $lock === FileReadLock::SharedNonBlocking);
                     // A cooperating writer may have changed the file while we
                     // waited. Reinspect the locked handle, never the path.
                     $size = self::inspect($handle, $device, $inode);
@@ -342,21 +351,14 @@ final class FileReader
      * @param resource $handle
      * @throws FileLockException
      */
-    private static function acquireLock($handle, FileReadLock $lock): void
+    private static function acquireLock($handle, bool $nonBlocking): void
     {
-        $operation = match ($lock) {
-            FileReadLock::None => 0,
-            FileReadLock::Shared => LOCK_SH,
-            FileReadLock::SharedNonBlocking => LOCK_SH | LOCK_NB,
-        };
-        if ($operation === 0) {
-            return;
-        }
         // Locking is optional. A disabled native function must not break
         // unlocked reads or leak an undefined-function Error to the caller.
         if (!function_exists('flock')) {
             throw new FileLockException();
         }
+        $operation = $nonBlocking ? LOCK_SH | LOCK_NB : LOCK_SH;
         $wouldBlock = 0;
         try {
             $acquired = flock($handle, $operation, $wouldBlock);
@@ -365,7 +367,7 @@ final class FileReader
         }
         if (!$acquired) {
             throw new FileLockException(
-                wouldBlock: $lock === FileReadLock::SharedNonBlocking && $wouldBlock === 1,
+                wouldBlock: $nonBlocking && $wouldBlock === 1,
             );
         }
     }

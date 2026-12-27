@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Componenta\Stdlib {
     function fopen(string $path, string $mode): mixed
     {
+        if ($GLOBALS['mode'] === 'open-false') {
+            return false;
+        }
         $handle = \fopen($path, $mode);
         if (\is_resource($handle)) {
             $GLOBALS['opened']++;
@@ -16,6 +19,9 @@ namespace Componenta\Stdlib {
     function fstat($handle): array|false
     {
         $GLOBALS['inspected']++;
+        if ($GLOBALS['mode'] === 'inspect-false') {
+            return false;
+        }
         if ($GLOBALS['mode'] === 'inspect' && $GLOBALS['inspected'] === 2) {
             throw new \ErrorException('Post-lock inspection failure.');
         }
@@ -43,7 +49,7 @@ namespace Componenta\Stdlib {
 
     function fread($handle, int $length): string|false
     {
-        if ($GLOBALS['mode'] !== 'none') {
+        if (!\in_array($GLOBALS['mode'], ['none', 'close-false', 'close-defect'], true)) {
             throw new \LogicException('Reading must not start after a failed lock or inspection.');
         }
         return \fread($handle, $length);
@@ -53,10 +59,12 @@ namespace Componenta\Stdlib {
     {
         $GLOBALS['closed']++;
         $closed = \fclose($handle);
-        if ($GLOBALS['mode'] === 'double') {
-            throw new \ErrorException('Close failure after lock failure.');
-        }
-        return $closed;
+        return match ($GLOBALS['mode']) {
+            'double' => throw new \ErrorException('Close failure after lock failure.'),
+            'close-false' => false,
+            'close-defect' => throw $GLOBALS['defect'],
+            default => $closed,
+        };
     }
 }
 
@@ -64,6 +72,7 @@ namespace {
     require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
     use Componenta\Stdlib\Exception\FileExceptionInterface;
+    use Componenta\Stdlib\Exception\FileCloseException;
     use Componenta\Stdlib\Exception\FileLockException;
     use Componenta\Stdlib\Exception\FileReadException;
     use Componenta\Stdlib\FileReader;
@@ -83,7 +92,7 @@ namespace {
             throw new LogicException('Default reading must not invoke flock.');
         }
 
-        foreach (['failure', 'busy', 'warning', 'defect', 'inspect', 'double'] as $mode) {
+        foreach (['failure', 'busy', 'warning', 'defect', 'inspect', 'double', 'open-false', 'inspect-false', 'close-false', 'close-defect'] as $mode) {
             $GLOBALS['mode'] = $mode;
             try {
                 FileReader::read($path, lock: FileReadLock::SharedNonBlocking);
@@ -93,12 +102,15 @@ namespace {
                     'failure' => $error instanceof FileLockException && !$error->wouldBlock && $error->getPrevious() === null,
                     'busy' => $error instanceof FileLockException && $error->wouldBlock,
                     'warning' => $error instanceof FileLockException && !$error->wouldBlock && $error->getPrevious() instanceof ErrorException,
-                    'defect' => $error === $GLOBALS['defect'],
+                    'defect', 'close-defect' => $error === $GLOBALS['defect'],
                     'inspect' => $error instanceof FileReadException && $error->getPrevious() instanceof ErrorException,
+                    'open-false' => $error instanceof FileReadException && $error->getMessage() === 'Unable to open file.',
+                    'inspect-false' => $error instanceof FileReadException && $error->getMessage() === 'Unable to inspect opened file.',
+                    'close-false' => $error instanceof FileCloseException && $error->readFailure === null && $error->getPrevious() === null,
                     'double' => $error instanceof FileReadException && $error->readFailure instanceof FileLockException
                         && $error->getPrevious() instanceof ErrorException,
                 };
-                if (!$valid || ($mode !== 'defect' && !$error instanceof FileExceptionInterface)) {
+                if (!$valid || (!in_array($mode, ['defect', 'close-defect'], true) && !$error instanceof FileExceptionInterface)) {
                     throw new LogicException('Unexpected failure contract: ' . $mode, previous: $error);
                 }
             }
